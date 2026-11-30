@@ -22,7 +22,11 @@ export type EmInstantes = {
   parceiros: { nome: string; logo: string }[];
 };
 
-/** O episódio do quadro mais perto de agora, de 10 h antes a 14 h depois. */
+/**
+ * O episódio do quadro mais perto de agora, de 10 h antes a 14 h depois.
+ * Sem nenhum nessa janela, vale o próximo episódio gravado dos próximos 7 dias:
+ * ele é gravado antes de estrear (`gravacao: true`, sem contagem regressiva).
+ */
 export async function episodioDoDia(quadro: QuadroId) {
   const agora = Date.now();
   const { data } = await db()
@@ -32,7 +36,21 @@ export async function episodioDoDia(quadro: QuadroId) {
     .neq("status", "cancelado")
     .gte("inicio", new Date(agora - 10 * 3600_000).toISOString())
     .lte("inicio", new Date(agora + 14 * 3600_000).toISOString());
-  return (data ?? []).sort((a, b) => Math.abs(new Date(a.inicio).getTime() - agora) - Math.abs(new Date(b.inicio).getTime() - agora))[0] ?? null;
+  const perto = (data ?? []).sort((a, b) => Math.abs(new Date(a.inicio).getTime() - agora) - Math.abs(new Date(b.inicio).getTime() - agora))[0];
+  if (perto) return { ...perto, gravacao: false };
+
+  const { data: proximo } = await db()
+    .from("agenda_episodios")
+    .select("id, tema, inicio, arte_id")
+    .eq("quadro", quadro)
+    .eq("gravado", true)
+    .neq("status", "cancelado")
+    .gt("inicio", new Date(agora).toISOString())
+    .lte("inicio", new Date(agora + 7 * 24 * 3600_000).toISOString())
+    .order("inicio")
+    .limit(1)
+    .maybeSingle();
+  return proximo ? { ...proximo, gravacao: true } : null;
 }
 
 /** A thumb 16:9 da arte aprovada do episódio do dia. */
@@ -79,7 +97,8 @@ export async function emInstantes(quadro: QuadroId): Promise<EmInstantes> {
   return {
     quadro: QUADROS[quadro].name,
     cor: QUADROS[quadro].accent[1],
-    inicio: ep?.inicio ?? null,
+    // Na gravação antes da estreia não há contagem: a estreia é outro dia.
+    inicio: ep && !ep.gravacao ? ep.inicio : null,
     agora: new Date().toISOString(),
     temThumb: !!ep?.arte_id,
     convidados,
