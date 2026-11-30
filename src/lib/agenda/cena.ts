@@ -326,7 +326,8 @@ export type CardSemana = {
   pessoas: PessoaCena[];
   gravado: boolean;
   logo: Img | null;
-  convidados: { nome: string; papel: string }[];
+  /** `marca`: o convidado é a empresa/clube (entra o logotipo, não uma pessoa). */
+  convidados: { nome: string; papel: string; marca?: boolean; semFoto?: boolean }[];
   apresentadores: string[];
   headline: Headline;
   topicos: string | null;
@@ -364,7 +365,21 @@ export async function gerarCenaSemana(cards: CardSemana[], logoPfc: Img | null, 
     const h = [k.headline.l1, k.headline.l2, k.headline.l3].filter(Boolean).join(" ");
     return `CARD ${idx + 1} — ${k.quadro.name.toUpperCase()}
 Referências: ${imgs.join("; ") || "nenhuma"}
-Participantes: ${[...k.apresentadores.map((a) => `${a} (apresentador, à esquerda)`), ...k.convidados.map((c) => `${c.nome} — ${c.papel} (convidado, à direita)`)].join("; ")}
+Participantes: ${[
+      ...k.apresentadores.map((a) => `${a} (apresentador, à esquerda)`),
+      ...k.convidados.map((c) =>
+        c.marca
+          ? `${c.nome} — ${c.papel} (empresa: só o logotipo, NÃO é uma pessoa)`
+          : c.semFoto
+            ? `${c.nome} — ${c.papel} (só o nome no texto: NÃO aparece como pessoa no card)`
+            : `${c.nome} — ${c.papel} (convidado, à direita)`
+      ),
+    ].join("; ")}
+Pessoas no card: ${
+      k.arte
+        ? "exatamente as pessoas que aparecem na arte original, nem mais nem menos, cada uma uma única vez (não duplique ninguém nem invente pessoas para completar os participantes)"
+        : `exatamente ${k.apresentadores.length + k.convidados.filter((c) => !c.marca && !c.semFoto).length}, cada uma uma única vez`
+    }
 Textos obrigatórios:
 - DATA (enorme, branco e dourado): "${p.dia}"
 - DIA: "${diaSemana}"
@@ -396,7 +411,7 @@ HIERARQUIA
 1. AGENDA DA SEMANA  2. As datas  3. Dias e horários  4. Programas e convidados  5. Headlines  6. Tópicos  7. AO VIVO NO YOUTUBE
 
 ${PRESERVAR}
-- Cada pessoa aparece só no próprio card.
+- Cada pessoa aparece só no próprio card, e uma única vez: nunca a mesma pessoa duas vezes.
 
 ${PROIBIDO}
 
