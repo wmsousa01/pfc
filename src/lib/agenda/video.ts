@@ -214,7 +214,7 @@ export async function ligarVideo(epId: string, link: string, nome: string | null
   if (!ep) throw new Error("Episódio não encontrado.");
   if (ep.yt_status === "enviando" || ep.yt_status === "enviado") throw new Error("O vídeo já foi para o YouTube; não dá para trocar o arquivo.");
   const { tamanho, duracao } = await infoVideo(driveUrl(id));
-  await updateEpisodio(ep.id, { video_drive_id: id, video_arquivo_id: null, video_nome: nome, video_tamanho: tamanho, video_duracao_s: duracao || null, yt_erro: null });
+  await updateEpisodio(ep.id, { gravado: true, video_drive_id: id, video_arquivo_id: null, video_nome: nome, video_tamanho: tamanho, video_duracao_s: duracao || null, yt_erro: null });
   await logAgenda(ep.id, actor, "ligou o vídeo do Drive", `${nome ?? id} (${(tamanho / 1e9).toFixed(1)} GB)`);
 }
 
@@ -230,6 +230,7 @@ export async function ligarArquivo(epId: string, arquivoId: string, actor: strin
   const url = await urlAssinada("arquivos", a.path, 3600);
   const duracao = await duracaoMp4(url, a.tamanho).catch(() => 0);
   await updateEpisodio(ep.id, {
+    gravado: true,
     video_arquivo_id: a.id,
     video_drive_id: null,
     video_nome: a.nome,

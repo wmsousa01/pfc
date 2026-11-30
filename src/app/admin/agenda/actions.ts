@@ -21,6 +21,7 @@ import {
   salvarFotoApresentador,
   sincronizarAgenda,
   sincronizarLive,
+  marcarGravado,
 } from "@/lib/agenda/fluxo";
 import { abrirEspelho } from "@/lib/agenda/espelho";
 import { adicionarExtra, removerExtra } from "@/lib/agenda/extras";
@@ -123,7 +124,13 @@ export async function novoEpisodioAction(_prev: ActionState, form: FormData): Pr
     const dados = str(form, "nome") ? convidadoDe(form) : null;
     if (!dados && !opt(form, "tema")) throw new Error("Sem convidado, escreva o tema da semana.");
     const r = await criarEpisodio(
-      { quadro, inicio: inicio.toISOString(), duracao_min: Number(str(form, "duracao")) || 90, tema: opt(form, "tema") },
+      {
+        quadro,
+        inicio: inicio.toISOString(),
+        duracao_min: Number(str(form, "duracao")) || 90,
+        tema: opt(form, "tema"),
+        gravado: form.get("gravado") === "1",
+      },
       dados,
       actorOf(role)
     );
@@ -597,6 +604,10 @@ export async function semanaResetAction(form: FormData): Promise<void> {
 }
 
 // ---- Episódio gravado (Drive → YouTube) ----
+
+export async function gravadoAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  return run((a) => marcarGravado(str(form, "id"), form.get("gravado") === "1", a));
+}
 
 export async function ligarVideoAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   // O select manda "r2:<id>" (central de arquivos) ou "id|nome" (pasta do Drive); o campo livre, o link.

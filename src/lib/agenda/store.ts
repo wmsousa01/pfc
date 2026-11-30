@@ -131,6 +131,8 @@ export type Episodio = {
   ig_erro: string | null;
   /** null = todos os apresentadores ativos do quadro. */
   apresentadores: string[] | null;
+  /** Gravado antes: vai ao ar como estreia no YouTube, sem live (ver `ehGravado`). */
+  gravado: boolean;
   /** Episódio gravado (PFC Visita): o arquivo no Drive ou na central (R2) e o envio ao YouTube. */
   video_drive_id: string | null;
   video_arquivo_id: string | null;
@@ -310,10 +312,19 @@ export function segundaDe(date: string): string {
   return addDays(date, -((brtWeekday(date) + 6) % 7));
 }
 
-/** Episódio gravado (PFC Visita ou com vídeo ligado) cujo vídeo não subiu ao YouTube. */
-export function naoEstreou(ep: Pick<Episodio, "quadro" | "video_drive_id" | "video_arquivo_id" | "yt_video_id">): boolean {
-  const gravado = ep.quadro === "pfc-visita" || !!(ep.video_drive_id || ep.video_arquivo_id);
-  return gravado && !ep.yt_video_id;
+/**
+ * Episódio gravado: vai ao ar como estreia (vídeo enviado e agendado no YouTube), não por live.
+ * O PFC Visita sempre; os outros quadros quando marcados (recesso de fim de ano) ou com vídeo ligado.
+ */
+export function ehGravado(ep: Pick<Episodio, "quadro" | "video_drive_id" | "video_arquivo_id"> & { gravado?: boolean | null }): boolean {
+  return !!ep.gravado || ep.quadro === "pfc-visita" || !!(ep.video_drive_id || ep.video_arquivo_id);
+}
+
+/** Episódio gravado cujo vídeo não subiu ao YouTube. */
+export function naoEstreou(
+  ep: Pick<Episodio, "quadro" | "video_drive_id" | "video_arquivo_id" | "yt_video_id"> & { gravado?: boolean | null }
+): boolean {
+  return ehGravado(ep) && !ep.yt_video_id;
 }
 
 /** "quinta, 06/11 às 19h" */

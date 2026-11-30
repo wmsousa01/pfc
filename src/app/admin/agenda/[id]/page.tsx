@@ -23,6 +23,7 @@ import {
   getEpisodio,
   linkConvidado,
   materiaisDe,
+  ehGravado,
   naoEstreou,
   quandoLongo,
   type Arte,
@@ -68,6 +69,7 @@ import {
   extraAction,
   removerExtraAction,
   sugestaoAction,
+  gravadoAction,
 } from "../actions";
 import { STATUS_EP } from "../shared";
 
@@ -128,9 +130,15 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
   // O que a arte usa dos materiais (o resto fica de fora); o primeiro frame é a foto base.
   const naArte = materiais.filter((m) => m.usar_na_arte);
   const framesNaArte = naArte.filter((m) => m.tipo === "frame");
-  // Episódio gravado: o PFC Visita, ou qualquer um que já tenha vídeo ligado.
+  // Episódio gravado: o PFC Visita, o marcado como gravado ou qualquer um que já tenha vídeo ligado.
   const temVideo = !!(ep.video_drive_id || ep.video_arquivo_id);
-  const gravado = ep.quadro === "pfc-visita" || temVideo;
+  const gravado = ehGravado(ep);
+  // Dá para alternar entre ao vivo e estreia enquanto não há vídeo ligado.
+  const podeAlternar = ep.status !== "cancelado" && ep.status !== "realizado" && ep.quadro !== "pfc-visita" && !temVideo;
+  // O roteiro escrito antes de marcar como gravado ainda fala em "ao vivo".
+  const b = ep.briefing;
+  const marcouGravado = eventos.find((e) => e.action === "marcou como gravado: vai ao ar como estreia");
+  const roteiroAoVivo = gravado && !!marcouGravado && !!b && /ao vivo|\blive\b/i.test(`${b.legenda_ig} ${b.descricao_yt}`);
   let arquivos: ArquivoDrive[] = [];
   let erroPasta: string | null = null;
   // Vídeos da central de arquivos (R2): os da pasta com o nome do quadro vêm primeiro.
@@ -176,7 +184,6 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
   const pct = up ? Math.floor((up.offset / up.total) * 100) : 0;
   const gb = (n: number | null) => (n ? `${(n / 1e9).toFixed(1)} GB` : "");
   const min = (s: number | null) => (s ? `${Math.floor(s / 60)} min` : "");
-  const b = ep.briefing;
   const live = youtubeUrl(ep);
   const ativo = ep.status === "solicitado" || ep.status === "confirmado";
   const handles = convidados.filter((c) => c.instagram).map((c) => `@${c.instagram}`);
@@ -241,6 +248,11 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
               </span>
             )}
             <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${st.cls}`}>{st.label}</span>
+            {gravado && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border border-red-500/40 bg-red-500/10 text-red-300">
+                ▶ Estreia (gravado)
+              </span>
+            )}
           </div>
           <h1 className="text-2xl font-bold text-white mt-2 capitalize">{quandoLongo(ep.inicio)}</h1>
           <p className="text-white/50 text-sm">
@@ -257,7 +269,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
             {ep.status === "confirmado" && new Date(ep.inicio) < new Date() && (
               <form action={realizadoAction}>
                 <input type="hidden" name="id" value={ep.id} />
-                <button className={btn2}>Marcar como gravado</button>
+                <button className={btn2}>{gravado ? "Marcar como exibido" : "Marcar como gravado"}</button>
               </form>
             )}
             {podeReagendar && (
@@ -284,6 +296,17 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                   Instagram para postar de novo. A arte tem a data desenhada: gere outra depois.
                 </p>
               </details>
+            )}
+            {podeAlternar && (
+              <ProducaoForm
+                action={gravadoAction}
+                label={gravado ? "Voltar para ao vivo" : "Já gravado? Vai ao ar como estreia"}
+                pending="Salvando..."
+                buttonClassName={btn2}
+              >
+                <input type="hidden" name="id" value={ep.id} />
+                <input type="hidden" name="gravado" value={gravado ? "0" : "1"} />
+              </ProducaoForm>
             )}
             {ativo && (
               <details>
@@ -544,7 +567,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
         </section>
 
         {/* ---- Roteiro ---- */}
-        <section className={card}>
+        <section id="roteiro" className={`${card} scroll-mt-6`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-white font-bold">Roteiro do apresentador</h2>
             <ProducaoForm
@@ -876,6 +899,18 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
               para o YouTube em pedaços, direto do arquivo e agendado para estrear em {quandoLongo(ep.inicio)}, e manda
               cortar no Contenta depois da estreia.
             </p>
+            {roteiroAoVivo && (
+              <p className="text-yellow-300/80 text-xs mt-2">
+                O roteiro foi escrito para live (fala em “ao vivo”): <a href="#roteiro" className="underline">gere de novo</a> para
+                os textos falarem em estreia.
+              </p>
+            )}
+            {!temVideo && (
+              <p className="text-white/40 text-xs mt-2">
+                Ainda não subiu? Envie o arquivo na <a href="/admin/arquivos" className="text-gold-400 underline">central de arquivos</a>,
+                na pasta do quadro, e escolha aqui.
+              </p>
+            )}
             {!temVideo ? (
               <ProducaoForm action={ligarVideoAction} label="Ligar vídeo" pending="Lendo o vídeo..." className="mt-4 flex flex-wrap items-start gap-2" buttonClassName={btn2}>
                 <input type="hidden" name="id" value={ep.id} />
