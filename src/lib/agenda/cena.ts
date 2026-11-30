@@ -68,6 +68,8 @@ const ESTILO: Record<QuadroId, string> = {
     "Faixas de luz azul-celeste e bokeh ciano suave, clima mais leve e amigável; fundo escuro, textos brancos e azul-celeste.",
   "pfc-esporte-clube":
     "Clube esportivo: fundo verde-floresta profundo com rede de alambrado em losangos desfocada, faixas laterais de luz verde e luz principal creme quente. Textos creme e brancos, tipografia de escudo esportivo. Energia de vestiário e arquibancada local.",
+  "pfc-papo-fit":
+    "Editorial esportivo cinematográfico: fundo preto profundo (#090909) e grafite (#242424), amarelo #FFCC00 em destaques e em uma ou duas diagonais discretas, muito espaço negativo e composição assimétrica. Contraste controlado, sombras profundas, tons de pele naturais. Textos brancos e amarelos; headline em caixa alta condensada, pesada e em itálico. Sem neon, brilhos, cromados, partículas, 3D ou elementos genéricos de academia.",
 };
 
 const PRESERVAR = `PRESERVAÇÃO ABSOLUTA DAS PESSOAS (prioridade máxima, acima de qualquer estilo)

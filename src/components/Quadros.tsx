@@ -38,6 +38,12 @@ const accentMap: Record<
     hover: "hover:border-green-600/50",
     glow: "group-hover:shadow-[0_0_30px_rgba(34,120,70,0.12)]",
   },
+  papofit: {
+    badge: "bg-[#FFCC00]/10 text-[#FFCC00] border-[#FFCC00]/25",
+    dot: "bg-[#FFCC00]",
+    hover: "hover:border-[#FFCC00]/40",
+    glow: "group-hover:shadow-[0_0_30px_rgba(255,204,0,0.08)]",
+  },
   violet: {
     badge: "bg-violet-500/10 text-violet-400 border-violet-500/20",
     dot: "bg-violet-500",
@@ -58,7 +64,7 @@ export default function Quadros() {
           </h2>
           <p className="text-white/50 mt-4 leading-relaxed">
             Cada quadro tem identidade, apresentador e público próprios — do
-            comportamento ao jornalismo, da educação ao empreendedorismo e ao esporte.
+            comportamento ao jornalismo, da educação ao empreendedorismo, ao esporte e à saúde.
           </p>
         </div>
 

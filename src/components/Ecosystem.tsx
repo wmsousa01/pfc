@@ -35,6 +35,10 @@ const formats = [
     name: "PFC Esporte Clube",
     description: "Conteúdo dedicado ao universo esportivo local.",
   },
+  {
+    name: "PFC Papo Fit",
+    description: "Saúde e performance com quem entende do assunto.",
+  },
 ];
 
 export default function Ecosystem() {
@@ -84,7 +88,7 @@ export default function Ecosystem() {
         </div>
 
         {/* Formats */}
-        <div className="grid sm:grid-cols-3 gap-4 mb-12">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-12">
           {formats.map((format, i) => (
             <div
               key={i}
