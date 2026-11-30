@@ -23,7 +23,16 @@ export type Img = { buf: Buffer; mime: string };
  * perfil é o escudo). Vai como logotipo no lugar do convidado; chamado de
  * "fotografia", o modelo inventava uma pessoa com a camisa do time.
  */
-export type PessoaCena = { nome: string; papel: string; host: boolean; img: Img | null; marca?: boolean; semNome?: boolean };
+export type PessoaCena = {
+  nome: string;
+  papel: string;
+  host: boolean;
+  img: Img | null;
+  marca?: boolean;
+  semNome?: boolean;
+  /** Material de logo que virou a imagem da marca: não vai de novo como referência. */
+  logoMaterialId?: string;
+};
 // `semNome`: pessoa que só existe nos frames (PFC Visita sem apresentador
 // cadastrado, ou o dono do lugar quando o convidado é a marca). Entra
 // recortada do frame, sem identificação escrita.

@@ -16,7 +16,7 @@ import {
   gerarArtesPara,
   gerarBriefingPara,
   programarInstagram,
-  remarcar,
+  reagendar,
   salvarFoto,
   salvarFotoApresentador,
   sincronizarAgenda,
@@ -153,8 +153,10 @@ export async function realizadoAction(form: FormData): Promise<void> {
   refresh();
 }
 
-export async function remarcarAction(_prev: ActionState, form: FormData): Promise<ActionState> {
-  return run((a) => remarcar(str(form, "id"), inicioDe(form), Number(str(form, "duracao")) || 90, a));
+export async function reagendarAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  return run((a) =>
+    reagendar(str(form, "id"), inicioDe(form), Math.max(15, Number(str(form, "duracao")) || 90), opt(form, "motivo")?.slice(0, 200) ?? null, a)
+  );
 }
 
 export async function observacoesAction(_prev: ActionState, form: FormData): Promise<ActionState> {

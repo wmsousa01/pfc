@@ -310,6 +310,12 @@ export function segundaDe(date: string): string {
   return addDays(date, -((brtWeekday(date) + 6) % 7));
 }
 
+/** Episódio gravado (PFC Visita ou com vídeo ligado) cujo vídeo não subiu ao YouTube. */
+export function naoEstreou(ep: Pick<Episodio, "quadro" | "video_drive_id" | "video_arquivo_id" | "yt_video_id">): boolean {
+  const gravado = ep.quadro === "pfc-visita" || !!(ep.video_drive_id || ep.video_arquivo_id);
+  return gravado && !ep.yt_video_id;
+}
+
 /** "quinta, 06/11 às 19h" */
 export function quandoLongo(iso: string): string {
   const d = new Date(iso);
