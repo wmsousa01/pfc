@@ -4,9 +4,9 @@ import { revalidatePath } from "next/cache";
 import { exigir } from "@/lib/auth";
 import type { ActionState } from "@/app/admin/producao/actions";
 import { clearConfig, db, setConfig } from "@/lib/producao/store";
-import { IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
+import { FB_AUTO_PAUSA, IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
 import { cancelarNumeros, gerarNumeros, programarNumeros, salvarLegenda } from "@/lib/social/numeros-semana";
-import { IG_TESTES_POR_DIA, JANELA_HORAS, dentroDaJanela, isSegunda } from "@/lib/social/ritmo";
+import { IG_TESTES_POR_DIA, JANELA_HORAS, contaBloqueadaChave, dentroDaJanela, isSegunda } from "@/lib/social/ritmo";
 
 const refresh = () => {
   revalidatePath("/admin/marketing/semana");
@@ -106,13 +106,57 @@ export async function devolverTestesAction(_prev: ActionState): Promise<ActionSt
   }
 }
 
-/** Liga ou pausa o agendamento automático no YouTube ou (rede=instagram) no Instagram. */
+/** Liga ou pausa o agendamento automático no YouTube, no Instagram (rede=instagram) ou no Facebook (rede=facebook). */
 export async function youtubeAutoAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   await exigir("marketing.editar");
   try {
-    const chave = str(form, "rede") === "instagram" ? IG_AUTO_PAUSA : YT_AUTO_PAUSA;
+    const rede = str(form, "rede");
+    const chave = rede === "instagram" ? IG_AUTO_PAUSA : rede === "facebook" ? FB_AUTO_PAUSA : YT_AUTO_PAUSA;
     if (str(form, "pausar") === "1") await setConfig(chave, "1");
     else await clearConfig(chave);
+    refresh();
+    return { ok: true, error: null };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * "Já confirmei": a conta da Meta foi liberada no app. Tira a trava da rede e
+ * põe de volta, para já, os posts que a trava tinha empurrado.
+ */
+export async function liberarContaAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await exigir("marketing.editar");
+  try {
+    const rede = str(form, "rede") === "instagram" ? "instagram" : "facebook";
+    await clearConfig(contaBloqueadaChave(rede));
+    const { error } = await db()
+      .from("social_posts")
+      .update({ scheduled_at: new Date(Date.now() + 60_000).toISOString(), updated_at: new Date().toISOString() })
+      .eq("platform", rede)
+      .eq("status", "agendado")
+      .like("error", "Conta travada pela Meta:%");
+    if (error) throw new Error(error.message);
+    refresh();
+    return { ok: true, error: null };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Arquiva (cancelado) os vídeos do Facebook que ficaram em erro. São cortes
+ * antigos: não vale republicar, e o número parado no aviso escondia o erro novo.
+ */
+export async function arquivarErrosFbAction(_prev: ActionState): Promise<ActionState> {
+  await exigir("marketing.editar");
+  try {
+    const { error } = await db()
+      .from("social_posts")
+      .update({ status: "cancelado", updated_at: new Date().toISOString() })
+      .eq("platform", "facebook")
+      .eq("status", "erro");
+    if (error) throw new Error(error.message);
     refresh();
     return { ok: true, error: null };
   } catch (e) {

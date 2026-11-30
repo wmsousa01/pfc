@@ -34,6 +34,40 @@ export const IG_TESTES_POR_DIA = 4;
 export const IG_TESTES_BLOQUEIO = "ig_testes_bloqueio_ate";
 
 /**
+ * Conta da Meta travada (confirmação de identidade, código 368): a fila para
+ * a rede inteira em vez de queimar as tentativas de cada post. Valor em
+ * producao_config: JSON { ate: ISO, erro: string }. A aba Semana mostra o aviso
+ * e tem o botão "Já confirmei" para tentar antes do prazo.
+ */
+export const contaBloqueadaChave = (platform: Platform) => `${platform}_conta_bloqueada`;
+/** De quanto em quanto tempo a fila testa de novo uma conta travada. */
+export const CONTA_BLOQUEADA_MS = 6 * 3_600_000;
+export type ContaBloqueada = { ate: string; erro: string };
+export function lerContaBloqueada(raw: string | null | undefined): ContaBloqueada | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as ContaBloqueada;
+    return v?.ate ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Destaque do episódio (30/11/2026): o melhor corte de cada live sai PÚBLICO
+ * logo depois do episódio, no perfil do Instagram (Reel normal, não teste) e
+ * na Página do Facebook. Antes tudo saía como teste, que o seguidor não vê, e
+ * a fila de testes atrasada jogava os cortes novos para duas semanas depois.
+ *
+ * O destaque pode sair até DESTAQUE_ATE (Brasília): os cortes ficam prontos
+ * por volta das 23h, uma hora e pouco depois do fim da live. Não espera o
+ * intervalo nem o teto do dia da rede (é um por episódio).
+ */
+export const CRIADO_DESTAQUE = "automático · destaque";
+export const DESTAQUE_ATE = 24;
+export const isDestaque = (p: { created_by?: string | null }) => p.created_by === CRIADO_DESTAQUE;
+
+/**
  * O que vai para o Instagram. Cortes 16:9 saíram como Reel de teste com
  * 0 views; os de 60–90 s rendem menos que os de 30–45 s.
  */
@@ -115,10 +149,10 @@ function inicioDoDia(t: number): number {
  * O próprio `t` se cair na janela; senão a próxima abertura (10h), com até
  * 30 min de folga aleatória para os adiados da madrugada não saírem juntos.
  */
-export function dentroDaJanela(t: number): number {
+export function dentroDaJanela(t: number, fim: number = JANELA.fim): number {
   const h = horaBrasilia(t);
-  if (h >= JANELA.inicio && h < JANELA.fim) return t;
-  const dia = inicioDoDia(t) + (h >= JANELA.fim ? DIA : 0);
+  if (h >= JANELA.inicio && h < fim) return t;
+  const dia = inicioDoDia(t) + (h >= fim ? DIA : 0);
   return dia + JANELA.inicio * 3_600_000 + Math.floor(Math.random() * 30 * 60_000);
 }
 
