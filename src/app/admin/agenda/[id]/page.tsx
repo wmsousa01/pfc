@@ -9,7 +9,7 @@ import { requireAcesso } from "@/lib/auth";
 import { pautaTexto } from "@/lib/agenda/briefing";
 import { blocosDoEspelho, linkEspelho, linkRevisao } from "@/lib/agenda/espelho";
 import { CAMPOS, sugestoesDe, valorDoCampo } from "@/lib/agenda/sugestoes";
-import { youtubeUrl } from "@/lib/agenda/fluxo";
+import { REAGENDOU, youtubeUrl } from "@/lib/agenda/fluxo";
 import { calendarAccount } from "@/lib/agenda/gcal";
 import { listarPasta, pastaDrive, type ArquivoDrive } from "@/lib/agenda/video";
 import { tamanhoLegivel, type Arquivo, type Pasta } from "@/lib/arquivos/store";
@@ -23,6 +23,7 @@ import {
   getEpisodio,
   linkConvidado,
   materiaisDe,
+  naoEstreou,
   quandoLongo,
   type Arte,
   type Evento,
@@ -60,7 +61,7 @@ import {
   pautaNewsAction,
   perfilIgAction,
   realizadoAction,
-  remarcarAction,
+  reagendarAction,
   removerConvidadoAction,
   salvarBriefingAction,
   tirarRoteiroAction,
@@ -124,6 +125,9 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
   const nomeAlvo = (convidadoId: string | null, apresentadorId: string | null) =>
     convidados.find((c) => c.id === convidadoId)?.nome ?? hosts.find((h) => h.id === apresentadorId)?.nome ?? null;
   const aprovada = artes.find((a) => a.id === ep.arte_id) ?? null;
+  // O que a arte usa dos materiais (o resto fica de fora); o primeiro frame é a foto base.
+  const naArte = materiais.filter((m) => m.usar_na_arte);
+  const framesNaArte = naArte.filter((m) => m.tipo === "frame");
   // Episódio gravado: o PFC Visita, ou qualquer um que já tenha vídeo ligado.
   const temVideo = !!(ep.video_drive_id || ep.video_arquivo_id);
   const gravado = ep.quadro === "pfc-visita" || temVideo;
@@ -177,6 +181,34 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
   const ativo = ep.status === "solicitado" || ep.status === "confirmado";
   const handles = convidados.filter((c) => c.instagram).map((c) => `@${c.instagram}`);
   const st = STATUS_EP[ep.status];
+  const passou = new Date(ep.inicio) < new Date();
+  // Gravado cuja data passou sem o vídeo subir: não foi ao ar (mesmo se ficou marcado como gravado).
+  const naoFoiAoAr = passou && (ep.status === "confirmado" || ep.status === "realizado") && naoEstreou(ep);
+  // Vídeo que já estreou não muda de data (o YouTube o tiraria do ar).
+  const podeReagendar = ep.status !== "cancelado" && !(ep.yt_video_id && passou);
+  // Depois de reagendar, o que ainda mostra a data antiga ou precisa ser feito de novo.
+  const reag = !passou && ep.status !== "cancelado" ? eventos.find((e) => e.action === REAGENDOU) : undefined;
+  const postsVelhos = reag
+    ? eventos.find((e) => e.action === "deixou no perfil os posts com a data antiga" && e.created_at >= reag.created_at)
+    : undefined;
+  const pendReag: { texto: string; href?: string; links?: string[] }[] = [];
+  if (reag) {
+    if (!aprovada) pendReag.push({ texto: "Gere e escolha a arte com a data nova.", href: "#arte" });
+    else if (aprovada.created_at < reag.created_at)
+      pendReag.push({ texto: "A arte escolhida ainda mostra a data antiga: gere de novo e escolha a nova.", href: "#arte" });
+    if (ep.ig_status === "nenhum") {
+      pendReag.push({
+        texto: "Confira a legenda (a data foi trocada sozinha; “hoje” e “amanhã” não) e programe o Instagram de novo.",
+        href: "#instagram",
+      });
+    }
+    if (postsVelhos?.detail) {
+      pendReag.push({ texto: "Os posts com a data antiga continuam no perfil: apague pelo app.", links: postsVelhos.detail.split(" ") });
+    }
+    if (gravado && ep.yt_status === "nenhum" && ep.status === "confirmado") {
+      pendReag.push({ texto: "Envie o vídeo ao YouTube: ele fica agendado para estrear na data nova.", href: "#video" });
+    }
+  }
   const blocos = blocosDoEspelho(b, ep.roteiro).map((x, i) => ({ value: String(i), label: `Espelho ${i + 1}: ${x.titulo}`.slice(0, 60) }));
   const espelho = ep.espelho_token ? linkEspelho(ep.espelho_token) : null;
   const noEspelho = materiais.filter((m) => m.bloco != null).length;
@@ -228,15 +260,29 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                 <button className={btn2}>Marcar como gravado</button>
               </form>
             )}
-            {ativo && (
-              <details className="relative">
-                <summary className={`${btn2} cursor-pointer list-none`}>Remarcar</summary>
-                <ProducaoForm action={remarcarAction} label="Salvar" pending="Salvando..." className="mt-2 flex flex-wrap gap-2 items-start" buttonClassName={btn2}>
+            {podeReagendar && (
+              <details className="relative" open={naoFoiAoAr}>
+                <summary className={`${btn2} cursor-pointer list-none`}>
+                  {ep.status === "realizado" ? "Não foi ao ar? Reagendar" : "Reagendar"}
+                </summary>
+                <ProducaoForm
+                  action={reagendarAction}
+                  label="Reagendar"
+                  pending="Reagendando..."
+                  okMessage="Reagendado. Veja abaixo o que falta refazer."
+                  className="mt-2 flex flex-wrap gap-2 items-start"
+                  buttonClassName={btn2}
+                >
                   <input type="hidden" name="id" value={ep.id} />
-                  <input type="date" name="data" required defaultValue={brtDate(ep.inicio)} className={input} />
+                  <input type="date" name="data" required defaultValue={passou ? undefined : brtDate(ep.inicio)} className={input} />
                   <input type="time" name="hora" required defaultValue={localInput(ep.inicio).slice(11)} className={input} />
-                  <input type="number" name="duracao" defaultValue={ep.duracao_min} min={15} step={15} className={`${input} w-20`} />
+                  <input type="number" name="duracao" defaultValue={ep.duracao_min} min={15} step={15} className={`${input} w-20`} title="Duração (min)" />
+                  <input name="motivo" placeholder="Motivo (ex.: pendências na arte)" maxLength={200} className={`${input} w-64`} />
                 </ProducaoForm>
+                <p className="text-white/30 text-xs mt-1 max-w-xl">
+                  Move o convite da agenda, a live e o vídeo agendado no YouTube, troca a data na legenda e nos textos e libera o
+                  Instagram para postar de novo. A arte tem a data desenhada: gere outra depois.
+                </p>
               </details>
             )}
             {ativo && (
@@ -257,6 +303,39 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
             )}
           </div>
         </div>
+
+        {naoFoiAoAr && (
+          <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200">
+            <strong className="text-red-300">Não foi ao ar.</strong> A data ({quandoLongo(ep.inicio)}) passou e o vídeo não
+            subiu ao YouTube{ep.status === "realizado" ? ", mas o episódio ficou marcado como gravado" : ""}. Use{" "}
+            <strong>Reagendar</strong> acima para escolher a nova data.
+          </div>
+        )}
+        {pendReag.length > 0 && reag && (
+          <div className="rounded-2xl border border-yellow-500/40 bg-yellow-500/10 p-4 text-sm text-yellow-100">
+            <p>
+              <strong className="text-yellow-300">Reagendado</strong>
+              {reag.detail && <span className="text-yellow-100/70"> ({reag.detail})</span>}. Falta refazer:
+            </p>
+            <ul className="mt-2 space-y-1 list-disc pl-5">
+              {pendReag.map((x) => (
+                <li key={x.texto}>
+                  {x.href ? <a href={x.href} className="underline hover:text-white">{x.texto}</a> : x.texto}
+                  {x.links
+                    ?.filter((u) => u.startsWith("http"))
+                    .map((u) => (
+                      <a key={u} href={u} target="_blank" className="ml-2 text-yellow-300 underline">ver post ↗</a>
+                    ))}
+                </li>
+              ))}
+            </ul>
+            <p className="text-yellow-100/50 text-xs mt-2">
+              O convite do Google Calendar{ep.yt_broadcast_id ? ", a live" : ""}
+              {ep.yt_video_id ? " e a estreia do vídeo" : ""} já foram para a data nova. Se a agenda da semana já tinha sido
+              postada, refaça em <a href="/admin/agenda/semana" className="underline">Agenda da semana</a>.
+            </p>
+          </div>
+        )}
 
         {/* ---- Convidados ---- */}
         <section className={card}>
@@ -411,7 +490,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                 const u = urls.get(m.path);
                 const quem = nomeAlvo(m.convidado_id, m.apresentador_id);
                 return (
-                  <div key={m.id} className={`text-xs rounded-lg p-2 border ${m.usar_na_arte ? "border-emerald-500/30" : "border-[#222]"}`}>
+                  <div key={m.id} className={`text-xs rounded-lg p-2 border ${m.usar_na_arte ? "border-emerald-500 ring-1 ring-emerald-500/40 bg-emerald-500/5" : "border-[#222]"}`}>
                     <a href={u} target="_blank" download className="block">
                       {m.mime.startsWith("image/") && u ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -425,7 +504,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                     <p className="text-white/40 truncate mt-1" title={m.nome}>
                       {quem ? `${quem} · ` : ""}{m.enviado_por === "convidado" ? "convidado" : m.enviado_por.split("@")[0]}
                     </p>
-                    <ProducaoForm action={materialAction} label="Salvar" pending="..." className="mt-1 space-y-1" buttonClassName="text-[11px] text-white/50 hover:text-white">
+                    <ProducaoForm action={materialAction} label="Salvar" pending="..." autoSave className="mt-1 space-y-1">
                       <input type="hidden" name="material" value={m.id} />
                       <input type="hidden" name="convidado" value={m.convidado_id ?? ""} />
                       <select name="tipo" defaultValue={m.tipo} className={`${input} w-full`}>
@@ -790,7 +869,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
 
         {/* ---- Vídeo gravado (Drive → YouTube) ---- */}
         {gravado && (
-          <section className={card}>
+          <section id="video" className={`${card} scroll-mt-6`}>
             <h2 className="text-white font-bold">Vídeo gravado</h2>
             <p className="text-white/40 text-sm mt-1">
               O episódio pronto fica na central de arquivos ou no Drive. O hub tira frames dele para a arte, sobe o vídeo
@@ -919,7 +998,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
         )}
 
         {/* ---- Artes ---- */}
-        <section className={card}>
+        <section id="arte" className={`${card} scroll-mt-6`}>
           <h2 className="text-white font-bold">Artes de divulgação</h2>
           <p className="text-white/40 text-sm mt-1">
             Feed 4:5 (post collab), 9:16 (Story, Reels e TikTok) e 16:9 (thumb da live), com o apresentador e o convidado.
@@ -928,6 +1007,21 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
             <strong className="text-white/60"> Recorte</strong>: a foto real recortada com o texto por cima, rosto 100%
             fiel. A arte escolhida aparece para o convidado baixar no link dele.
           </p>
+          {naArte.length > 0 ? (
+            <p className="text-xs text-white/50 mt-3">
+              <span className="text-emerald-400 font-semibold">Vai na arte:</span>{" "}
+              {naArte.map((m, i) => (
+                <span key={m.id}>
+                  {i > 0 && " · "}
+                  {m.nome}
+                  {m.tipo === "frame" && framesNaArte[0]?.id === m.id && framesNaArte.length > 1 ? " (base)" : ""}
+                </span>
+              ))}
+              {framesNaArte.length > 3 && <span className="text-yellow-300/80"> · só os 3 primeiros frames entram</span>}
+            </p>
+          ) : (
+            <p className="text-xs text-white/40 mt-3">Nenhum material marcado para a arte: entram as fotos dos convidados e apresentadores.</p>
+          )}
           <ProducaoForm
             action={gerarArteAction}
             label={artes.length ? "Gerar outra versão" : "Gerar artes"}
@@ -992,7 +1086,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
         </section>
 
         {/* ---- Instagram ---- */}
-        <section className={card}>
+        <section id="instagram" className={`${card} scroll-mt-6`}>
           <h2 className="text-white font-bold">Instagram</h2>
           {!ig ? (
             <p className="text-yellow-300 text-sm mt-2">

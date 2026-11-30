@@ -350,14 +350,29 @@ export async function pessoasDaArte(ep: Episodio, convidados: Convidado[], mater
   }
   // Quadro sem apresentador cadastrado (PFC Visita): quem conduz aparece nos frames.
   if (!hosts.length && comFrames) out.push({ nome: "Apresentador", papel: "HOST", host: true, img: null, semNome: true });
+  const marcas: Convidado[] = [];
   for (const c of convidados.slice(0, 3)) {
-    const img = await imagemConvidado(c, materiais);
+    let img = await imagemConvidado(c, materiais);
+    // Sem foto de pessoa e com logo marcado para ele: o convidado é a marca (a foto do
+    // Instagram, que mostraria o escudo, expira). Sem isso ele virava mais uma pessoa a
+    // achar nos frames e o modelo punha alguém a mais na arte (Don Sanchez, 30/11).
+    const logo = img ? null : materiais.find((x) => x.tipo === "logo" && x.convidado_id === c.id && x.usar_na_arte);
+    if (logo) img = await imagemDe(logo.path);
     // Clube ou empresa: a "foto" é o escudo. Entra como logo, não como pessoa.
-    const marca = !!img && isGeminiConfigured() && !(await ehFotoDePessoa(img.buf, img.mime));
-    if (img || comFrames) out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img, ...(marca ? { marca } : {}) });
-    // Convidado que é a marca (pizzaria, loja): quem fala por ela está nos frames. Sem isso a
-    // arte ficava com 0 pessoas e o modelo inventava duas (D'Parma, 09/11).
-    if (marca && comFrames) out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img: null, semNome: true });
+    const marca = !!img && (!!logo || (isGeminiConfigured() && !(await ehFotoDePessoa(img.buf, img.mime))));
+    if (img || comFrames) {
+      out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img, ...(marca ? { marca } : {}), ...(logo && img ? { logoMaterialId: logo.id } : {}) });
+    }
+    if (marca) marcas.push(c);
+  }
+  // Convidado que é a marca (pizzaria, loja): quem fala por ela está nos frames. Sem isso a
+  // arte ficava com 0 pessoas e o modelo inventava duas (D'Parma, 09/11). Se o dono já é
+  // outro convidado (Don Sanchez + Giovani, 30/11), essa pessoa extra fazia o modelo pôr
+  // na arte uma terceira pessoa do frame, que não era convidada.
+  const temGente = out.some((p) => !p.host && !p.marca);
+  if (comFrames && marcas.length && !temGente) {
+    const c = marcas[0];
+    out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img: null, semNome: true });
   }
   return out;
 }
@@ -383,7 +398,8 @@ export async function gerarArtes(ep: Episodio, convidados: Convidado[], h: Headl
   if (opts.modo === "ia") {
     if (!isGeminiConfigured()) throw new Error("A arte por IA precisa do Gemini (GOOGLE_AI_API_KEY).");
     const refs: RefCena[] = [];
-    for (const m of materiais.filter((x) => (x.tipo === "logo" || x.tipo === "referencia") && x.usar_na_arte).slice(0, 4)) {
+    const jaNaArte = new Set(pessoas.map((p) => p.logoMaterialId).filter(Boolean));
+    for (const m of materiais.filter((x) => (x.tipo === "logo" || x.tipo === "referencia") && x.usar_na_arte && !jaNaArte.has(x.id)).slice(0, 4)) {
       const img = await imagemDe(m.path);
       if (img) refs.push({ legenda: m.tipo === "logo" ? `logo enviado pelo convidado (${m.nome}) — pode aparecer pequeno, perto do nome dele` : `referência enviada para o cenário (${m.nome})`, img });
     }
