@@ -26,12 +26,25 @@ const SCOPES = [
 ].join(",");
 
 export class MetaError extends Error {
-  constructor(message: string, readonly code: number | null) {
+  constructor(
+    message: string,
+    readonly code: number | null,
+    readonly subcode: number | null = null
+  ) {
     super(message);
   }
   /** Token inválido/revogado: a conexão precisa ser refeita. */
   get tokenDead(): boolean {
     return this.code === 190;
+  }
+  /**
+   * A conta (não o post) está travada: a Meta pede confirmação de identidade
+   * no app ou bloqueou a publicação por um tempo (código 368). Foi o que deixou
+   * 113 vídeos do Facebook em erro em nov/2026: cada post gastava 3 tentativas
+   * num problema que só se resolve no celular de quem administra a Página.
+   */
+  get contaBloqueada(): boolean {
+    return this.code === 368 || /confirm your identity|checkpoint/i.test(this.message);
   }
 }
 
@@ -72,7 +85,7 @@ export async function graph<T>(path: string, params: Record<string, string> = {}
     const codigo = [e.code && `código ${e.code}`, e.error_subcode && `subcódigo ${e.error_subcode}`, e.type, e.fbtrace_id && `trace ${e.fbtrace_id}`]
       .filter(Boolean)
       .join(" · ");
-    throw new MetaError(`Meta ${res.status}: ${texto}${codigo ? ` (${codigo})` : ""}`, e.code ?? null);
+    throw new MetaError(`Meta ${res.status}: ${texto}${codigo ? ` (${codigo})` : ""}`, e.code ?? null, e.error_subcode ?? null);
   }
   return json as T;
 }

@@ -14,6 +14,8 @@ import {
   type NumerosSemana,
 } from "@/lib/social/numeros-semana";
 import {
+  CRIADO_DESTAQUE,
+  DESTAQUE_ATE,
   IG_TESTES_BLOQUEIO,
   IG_MAX_SEGUNDOS,
   JANELA,
@@ -21,7 +23,9 @@ import {
   METRICAS_DIAS,
   PROMOVER,
   RITMO,
+  contaBloqueadaChave,
   isSegunda,
+  lerContaBloqueada,
   limitesDaSemana,
   linhaDo,
   segundaDe,
@@ -29,11 +33,20 @@ import {
   type LinhaSemana,
 } from "@/lib/social/ritmo";
 import { PLATFORMS, type SocialPost } from "@/lib/social/store";
-import { AUTO_POR_LIVE, HORARIOS, HORARIOS_IG, isInstagramAutoPaused, isYoutubeAutoPaused } from "@/lib/social/auto-youtube";
 import {
+  AUTO_POR_LIVE,
+  HORARIOS,
+  HORARIOS_IG,
+  isFacebookAutoPaused,
+  isInstagramAutoPaused,
+  isYoutubeAutoPaused,
+} from "@/lib/social/auto-youtube";
+import {
+  arquivarErrosFbAction,
   cancelarNumerosAction,
   devolverTestesAction,
   gerarNumerosAction,
+  liberarContaAction,
   programarNumerosAction,
   youtubeAutoAction,
 } from "./actions";
@@ -111,10 +124,27 @@ export default async function SemanaPage({ searchParams }: { searchParams: { s?:
     getConfig(IG_TESTES_BLOQUEIO).catch(() => null),
     getEstado(segunda).catch(() => null),
   ]);
-  const [ytAutoPausado, igAutoPausado] = await Promise.all([
+  const [ytAutoPausado, igAutoPausado, fbAutoPausado, fbTravaRaw, igTravaRaw, destaqueRes] = await Promise.all([
     isYoutubeAutoPaused().catch(() => false),
     isInstagramAutoPaused().catch(() => false),
+    isFacebookAutoPaused().catch(() => false),
+    getConfig(contaBloqueadaChave("facebook")).catch(() => null),
+    getConfig(contaBloqueadaChave("instagram")).catch(() => null),
+    // Último destaque de episódio (Reel público no perfil + Página).
+    db()
+      .from("social_posts")
+      .select("platform, status, title, scheduled_at, published_at, post_url")
+      .eq("created_by", CRIADO_DESTAQUE)
+      .order("created_at", { ascending: false })
+      .limit(2),
   ]);
+  const travas = (
+    [
+      ["Facebook", "facebook", lerContaBloqueada(fbTravaRaw)],
+      ["Instagram", "instagram", lerContaBloqueada(igTravaRaw)],
+    ] as const
+  ).filter(([, , t]) => t && Date.parse(t.ate) > now);
+  const destaques = (destaqueRes.data ?? []) as Pick<Post, "platform" | "status" | "title" | "scheduled_at" | "published_at" | "post_url">[];
   const posts = [...((pubRes.data ?? []) as Post[]), ...((abertosRes.data ?? []) as Post[])];
   const futuros = (futurosRes.data ?? []) as { platform: string }[];
   const recusados = recusadosRes.count ?? 0;
@@ -235,14 +265,47 @@ export default async function SemanaPage({ searchParams }: { searchParams: { s?:
       ),
     });
   }
+  for (const [nome, rede, trava] of travas) {
+    alertas.unshift({
+      cor: "red",
+      texto: (
+        <>
+          <b>{nome} travado pela Meta.</b> A Meta pede para confirmar a identidade de quem administra a Página antes de publicar: abra o
+          app do Facebook no celular (perfil admin da Página Fora da Caixa) e siga o aviso. Enquanto isso a fila segura os posts e tenta de
+          novo sozinha a cada 6 h (próxima: {quando(trava!.ate)}), sem gastar as tentativas.{" "}
+          <span className="text-white/50">{trava!.erro}</span>
+        </>
+      ),
+      acao: (
+        <ProducaoForm
+          action={liberarContaAction}
+          label="Já confirmei"
+          pending="Liberando…"
+          okMessage="Liberado: a fila tenta na próxima rodada."
+          buttonClassName="text-xs border border-[#2a2a2a] hover:border-gold-500/50 text-white/80 rounded-lg px-3 py-1.5"
+        >
+          <input type="hidden" name="rede" value={rede} />
+        </ProducaoForm>
+      ),
+    });
+  }
   if ((fbErros ?? 0) > 0) {
     alertas.push({
       cor: "red",
       texto: (
         <>
-          <b>{fbErros}</b> vídeos do Facebook com erro. Último: <span className="text-white/60">{fbUltimo || "sem mensagem"}</span>. A mensagem
-          completa da Meta só aparece nos próximos erros (antes chegava vazia).
+          <b>{fbErros}</b> vídeos do Facebook parados em erro (cortes antigos). Último: <span className="text-white/60">{fbUltimo || "sem mensagem"}</span>.
+          Arquivar tira esses do aviso sem republicar; os destaques novos vão sair normalmente.
         </>
+      ),
+      acao: (
+        <ProducaoForm
+          action={arquivarErrosFbAction}
+          label="Arquivar"
+          pending="Arquivando…"
+          okMessage="Arquivados."
+          buttonClassName="text-xs border border-[#2a2a2a] hover:border-gold-500/50 text-white/80 rounded-lg px-3 py-1.5"
+        />
       ),
     });
   }
@@ -279,9 +342,32 @@ export default async function SemanaPage({ searchParams }: { searchParams: { s?:
       </>
     ) : (
       <>
-        <b>Instagram automático:</b> os mesmos {AUTO_POR_LIVE} cortes escolhidos pela IA (só verticais de até {IG_MAX_SEGUNDOS} s) saem
-        como Reel de teste às {HORARIOS_IG.map((h) => `${h}h`).join(", ")}, e o Instagram promove sozinho os que forem bem. O Reel do
-        perfil continua à mão.
+        <b>Instagram automático:</b> dos {AUTO_POR_LIVE} cortes escolhidos pela IA (só verticais de até {IG_MAX_SEGUNDOS} s), o 1º sai{" "}
+        <b>público no perfil</b> logo depois do episódio (até {DESTAQUE_ATE === 24 ? "meia-noite" : `${DESTAQUE_ATE}h`}; depois disso, às{" "}
+        {JANELA.inicio}h). Os outros saem como Reel de teste às {HORARIOS_IG.map((h) => `${h}h`).join(", ")}, passando na frente dos
+        testes de episódios antigos, e o Instagram promove sozinho os que forem bem.
+        {destaques.length > 0 && (
+          <>
+            {" "}
+            Último destaque:{" "}
+            {destaques.map((d, i) => (
+              <span key={i}>
+                {i > 0 && " · "}
+                {d.platform === "instagram" ? "IG" : "FB"}{" "}
+                {d.status === "publicado" && d.post_url ? (
+                  <a href={d.post_url} target="_blank" rel="noreferrer" className="underline">
+                    {d.title}
+                  </a>
+                ) : (
+                  <span className="text-white/60">
+                    {d.title} ({d.status === "publicado" ? "publicado" : `${d.status}, ${quando(d.scheduled_at)}`})
+                  </span>
+                )}
+              </span>
+            ))}
+            .
+          </>
+        )}
       </>
     ),
     acao: (
@@ -294,6 +380,30 @@ export default async function SemanaPage({ searchParams }: { searchParams: { s?:
       >
         <input type="hidden" name="rede" value="instagram" />
         {!igAutoPausado && <input type="hidden" name="pausar" value="1" />}
+      </ProducaoForm>
+    ),
+  });
+  alertas.push({
+    cor: fbAutoPausado ? "yellow" : "violet",
+    texto: fbAutoPausado ? (
+      <>
+        O destaque automático do Facebook está <b>pausado</b>.
+      </>
+    ) : (
+      <>
+        <b>Facebook automático:</b> o mesmo corte de destaque do Instagram sai como vídeo na Página logo depois do episódio.
+      </>
+    ),
+    acao: (
+      <ProducaoForm
+        action={youtubeAutoAction}
+        label={fbAutoPausado ? "Retomar" : "Pausar"}
+        pending="Salvando…"
+        okMessage="Salvo."
+        buttonClassName={btnAuto}
+      >
+        <input type="hidden" name="rede" value="facebook" />
+        {!fbAutoPausado && <input type="hidden" name="pausar" value="1" />}
       </ProducaoForm>
     ),
   });

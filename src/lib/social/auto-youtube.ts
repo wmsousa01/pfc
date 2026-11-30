@@ -4,8 +4,8 @@ import { TEXT_MODEL, generate, isGeminiConfigured } from "@/lib/producao/gemini"
 import { refreshCuttingLives, type ProducaoLive } from "@/lib/producao/lives";
 import { db, getConfig, setConfig } from "@/lib/producao/store";
 import { defaultCaption, instagramCaption } from "./caption";
-import { IG_MAX_SEGUNDOS, IG_TESTES_POR_DIA, RITMO } from "./ritmo";
-import type { Platform } from "./store";
+import { CRIADO_DESTAQUE, IG_MAX_SEGUNDOS, IG_TESTES_POR_DIA, RITMO } from "./ritmo";
+import { activeConnection, type Platform } from "./store";
 
 /**
  * Publicação automática dos Shorts no YouTube (16/11/2026).
@@ -22,6 +22,12 @@ import type { Platform } from "./store";
  * saem como Reel de teste (a Meta promove sozinha os que forem bem, meta.ts)
  * nos HORARIOS_IG. Só cortes verticais de até IG_MAX_SEGUNDOS. O Reel do
  * perfil continua à mão. Pausa e marco inicial próprios (ig_auto_*).
+ *
+ * Destaque do episódio (30/11/2026): o 1º do ranking sai PÚBLICO logo depois
+ * da live, como Reel do perfil no Instagram e vídeo na Página do Facebook
+ * (CRIADO_DESTAQUE em ritmo.ts). Os demais seguem como teste no Instagram e
+ * passam na frente dos testes de episódios mais antigos que ainda estão na
+ * fila (priorizarNovos): conteúdo novo primeiro, o atrasado vem depois.
  */
 
 /** Chave em producao_config: "1" pausa a automação. */
@@ -61,6 +67,14 @@ export const HORARIOS_IG = [11, 14, 17, 20].slice(0, IG_TESTES_POR_DIA);
 
 export async function isInstagramAutoPaused(): Promise<boolean> {
   return (await getConfig(IG_AUTO_PAUSA)) === "1";
+}
+
+/** Chave em producao_config: "1" pausa o destaque automático no Facebook. */
+export const FB_AUTO_PAUSA = "fb_auto_pausado";
+const FB_AUTO_DESDE = "fb_auto_desde";
+
+export async function isFacebookAutoPaused(): Promise<boolean> {
+  return (await getConfig(FB_AUTO_PAUSA)) === "1";
 }
 
 /** Reel do Instagram: só vertical e até IG_MAX_SEGUNDOS (16:9 deu 0 views). */
@@ -118,19 +132,24 @@ Ordene TODOS os cortes do mais para o menos promissor como Short. Responda só c
   }
 }
 
-/** Os próximos `n` horários livres da rede a partir de agora. */
-async function proximosHorarios(platform: Platform, horarios: number[], n: number): Promise<Date[]> {
+/**
+ * Os próximos `n` horários livres da rede a partir de agora. Posts em
+ * `ignorar` não ocupam vaga (são os que vão ser reagendados junto).
+ */
+async function proximosHorarios(platform: Platform, horarios: number[], n: number, ignorar = new Set<string>()): Promise<Date[]> {
   const agora = Date.now();
   const { data } = await db()
     .from("social_posts")
-    .select("scheduled_at")
+    .select("id, scheduled_at")
     .eq("platform", platform)
+    .is("perfil_id", null)
     .in("status", ["agendado", "publicando", "processando", "publicado"])
-    .gte("scheduled_at", new Date(agora - DIA).toISOString());
-  const ocupados = (data ?? []).map((r) => Date.parse(r.scheduled_at as string));
+    .gte("scheduled_at", new Date(agora - DIA).toISOString())
+    .limit(2000);
+  const ocupados = (data ?? []).filter((r) => !ignorar.has(r.id as string)).map((r) => Date.parse(r.scheduled_at as string));
   const out: Date[] = [];
   const minimo = agora + 15 * 60_000;
-  for (let d = 0; d < 60 && out.length < n; d++) {
+  for (let d = 0; d < 120 && out.length < n; d++) {
     const dia = meiaNoiteBrt(agora) + d * DIA;
     for (const h of horarios) {
       const t = dia + h * 3_600_000;
@@ -145,14 +164,49 @@ async function proximosHorarios(platform: Platform, horarios: number[], n: numbe
 }
 
 type Rede = {
-  platform: "youtube" | "instagram";
+  platform: "youtube" | "instagram" | "facebook";
   /** Marco inicial (ISO): lives disparadas antes dele não entram. */
   desde: string;
   horarios: number[];
   serve: (c: ContentaCut, outputFormat: string | null) => boolean;
   caption: (c: ContentaCut) => string;
   trial: boolean;
+  /** O 1º do ranking sai público logo depois da live (destaque do episódio). */
+  destaque: boolean;
+  /** Quantos cortes da live vão para a rede, contando o destaque. */
+  quantos: number;
 };
+
+/**
+ * Os testes do Instagram de conteúdo mais antigo que `antesDe` (ainda na
+ * fila, perfil principal) cedem a vez: os `n` cortes novos pegam as próximas
+ * vagas e os antigos vão para as seguintes, na ordem em que estavam.
+ */
+async function priorizarNovos(n: number, antesDe: string): Promise<Date[]> {
+  const { data } = await db()
+    .from("social_posts")
+    .select("id")
+    .eq("platform", "instagram")
+    .eq("trial", true)
+    .eq("status", "agendado")
+    .is("perfil_id", null)
+    .lt("created_at", antesDe)
+    .order("scheduled_at", { ascending: true })
+    .limit(500);
+  const antigos = (data ?? []).map((r) => r.id as string);
+  const vagas = await proximosHorarios("instagram", HORARIOS_IG, n + antigos.length, new Set(antigos));
+  const agora = new Date().toISOString();
+  for (let i = 0; i < antigos.length; i++) {
+    const at = vagas[n + i];
+    if (!at) break;
+    await db()
+      .from("social_posts")
+      .update({ scheduled_at: at.toISOString(), updated_at: agora })
+      .eq("id", antigos[i])
+      .eq("status", "agendado");
+  }
+  return vagas.slice(0, n);
+}
 
 export type AutoYoutubeResult =
   | { live: string; agendados: Partial<Record<Rede["platform"], number>>; ranking: string[] }
@@ -173,8 +227,12 @@ async function desdeDe(chave: string, agora: number): Promise<string> {
  */
 export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
   if (!isContentaConfigured()) return "sem Contenta";
-  const [ytPausado, igPausado] = await Promise.all([isYoutubeAutoPaused(), isInstagramAutoPaused()]);
-  if (ytPausado && igPausado) return "pausado";
+  const [ytPausado, igPausado, fbPausado] = await Promise.all([
+    isYoutubeAutoPaused(),
+    isInstagramAutoPaused(),
+    isFacebookAutoPaused(),
+  ]);
+  if (ytPausado && igPausado && fbPausado) return "pausado";
 
   const agora = Date.now();
   const ultima = await getConfig(YT_AUTO_ULTIMA);
@@ -190,6 +248,8 @@ export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
       serve: isShort,
       caption: defaultCaption,
       trial: false,
+      destaque: false,
+      quantos: AUTO_POR_LIVE,
     });
   }
   if (!igPausado) {
@@ -200,8 +260,24 @@ export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
       serve: serveInstagram,
       caption: instagramCaption,
       trial: true,
+      destaque: true,
+      quantos: AUTO_POR_LIVE,
     });
   }
+  // Facebook: só o destaque, o mesmo corte do Instagram, e só com a Página conectada.
+  if (!fbPausado && (await activeConnection("facebook").catch(() => null))) {
+    redes.push({
+      platform: "facebook",
+      desde: await desdeDe(FB_AUTO_DESDE, agora),
+      horarios: [],
+      serve: serveInstagram,
+      caption: defaultCaption,
+      trial: false,
+      destaque: true,
+      quantos: 1,
+    });
+  }
+  if (redes.length === 0) return "pausado";
   const desde = redes.map((r) => r.desde).sort()[0];
 
   // Sem isso, um job pronto no Contenta só vira "done" quando alguém abre o painel.
@@ -241,13 +317,23 @@ export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
 
     const agendados: Partial<Record<Rede["platform"], number>> = {};
     for (const r of pendentes) {
-      const escolhidos = ranking.filter((c) => r.serve(c, outputFormat)).slice(0, AUTO_POR_LIVE);
-      const horarios = await proximosHorarios(r.platform, r.horarios, escolhidos.length);
+      const escolhidos = ranking.filter((c) => r.serve(c, outputFormat)).slice(0, r.quantos);
+      if (escolhidos.length === 0) continue;
+      // Destaque: já; a fila segura até a janela dele (DESTAQUE_ATE em ritmo.ts).
+      const resto = r.destaque ? escolhidos.length - 1 : escolhidos.length;
+      const fila =
+        resto === 0
+          ? []
+          : r.platform === "instagram"
+            ? await priorizarNovos(resto, live.triggered_at ?? live.created_at)
+            : await proximosHorarios(r.platform, r.horarios, resto);
+      const horarios = r.destaque ? [new Date(Date.now() + 60_000), ...fila] : fila;
       let n = 0;
       for (let i = 0; i < escolhidos.length; i++) {
         const cut = escolhidos[i];
         const at = horarios[i];
         if (!at) break;
+        const destaque = r.destaque && i === 0;
         const { error } = await db().from("social_posts").insert({
           platform: r.platform,
           contenta_job_id: job.jobId,
@@ -258,8 +344,8 @@ export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
           title: (cut.title || cut.file).slice(0, 100),
           caption: r.caption(cut),
           scheduled_at: at.toISOString(),
-          created_by: "automático",
-          trial: r.trial,
+          created_by: destaque ? CRIADO_DESTAQUE : "automático",
+          trial: destaque ? false : r.trial,
           collaborators: [],
         });
         if (!error) n++;
