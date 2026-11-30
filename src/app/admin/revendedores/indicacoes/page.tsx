@@ -108,7 +108,11 @@ export default async function IndicacoesPage() {
                               </div>
                               <div className="text-white/45 text-xs mt-1">
                                 {i.reseller?.name ?? "parceiro removido"} · {new Date(i.created_at).toLocaleDateString("pt-BR")} ·{" "}
-                                {i.origem === "link" ? "veio pelo link (contato no lead)" : "registrada pelo parceiro"} ·{" "}
+                                {i.origem === "link"
+                                  ? "veio pelo link (contato no lead)"
+                                  : i.origem === "cupom"
+                                    ? "usou o cupom (contato no lead)"
+                                    : "registrada pelo parceiro"} ·{" "}
                                 {q ? `Cota do ${q.name}` : "Plano do canal"}
                               </div>
                               {(i.contato || i.whatsapp) && (

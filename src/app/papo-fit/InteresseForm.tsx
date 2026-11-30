@@ -6,6 +6,7 @@ import { enviarInteresse, type PapoFitFormState } from "./actions";
 import { whatsapp } from "@/lib/config";
 import { WhatsAppIcon } from "@/components/icons";
 import type { PacoteId } from "@/lib/papo-fit";
+import CupomIndicacao from "@/components/CupomIndicacao";
 
 const inicial: PapoFitFormState = { ok: false, error: null };
 
@@ -89,6 +90,7 @@ export default function InteresseForm({
         className={inputCls}
         autoComplete="tel"
       />
+      <CupomIndicacao className={inputCls} />
       {/* Honeypot */}
       <input name="site_url" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
       {state.error && <p className="text-red-400 text-sm">{state.error}</p>}

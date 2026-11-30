@@ -13,6 +13,7 @@ import {
   type Indicacao,
 } from "@/lib/indicacoes";
 import { brl } from "@/lib/money";
+import { couponFor } from "@/lib/commission";
 import type { Reseller } from "@/lib/types";
 
 const input =
@@ -167,6 +168,16 @@ export default function PatrocinioParceiro({
               </code>
               <CopyButton value={linkPlano} label="Copiar" />
             </div>
+            <p className="text-white/45 text-xs mt-4 leading-relaxed">
+              Sem link? Passe o seu cupom. A empresa digita no formulário do Monte seu plano, de /parcerias ou de
+              /papo-fit, e o pedido entra aqui do mesmo jeito.
+            </p>
+            <div className="mt-2 flex items-center gap-2 flex-wrap">
+              <code className="text-gold-500 font-black text-sm bg-[#0a0a0a] border border-[#222] rounded-lg px-3 py-2 tracking-wide">
+                {couponFor(reseller.slug)}
+              </code>
+              <CopyButton value={couponFor(reseller.slug)} label="Copiar cupom" />
+            </div>
           </div>
 
           <div className="bg-[#111] border border-[#222] rounded-xl p-5">
@@ -244,6 +255,7 @@ export default function PatrocinioParceiro({
                             {STATUS_LABEL[i.status]}
                           </span>
                           {i.origem === "link" && <span className="text-white/35 text-[11px]">chegou pelo seu link</span>}
+                          {i.origem === "cupom" && <span className="text-white/35 text-[11px]">usou o seu cupom</span>}
                         </div>
                         <div className="text-white/35 text-xs mt-0.5">
                           {new Date(i.created_at).toLocaleDateString("pt-BR")} · {q ? `Cota do ${q.name}` : "Plano do canal"} ·{" "}

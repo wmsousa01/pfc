@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import { ofertaFundador } from "@/lib/campanha";
+import CupomIndicacao from "@/components/CupomIndicacao";
 import QuadroLogo from "@/components/QuadroLogo";
 import { enviarPlano, type EnvioState } from "@/app/monte-seu-plano/actions";
 import { buscarInstagram } from "@/app/monte-seu-plano/instagram";
@@ -645,6 +646,7 @@ export default function MonteSeuPlano() {
                 <input type="text" name="site_url" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden />
                 <input name="name" required placeholder="Seu nome" className={input} maxLength={120} />
                 <input name="whatsapp" required inputMode="tel" placeholder="WhatsApp com DDD" className={input} />
+                <CupomIndicacao className={input} />
                 {state.error && <p className="text-red-400 text-sm">{state.error}</p>}
                 {!orc.vazio && <Enviar />}
                 <p className="text-white/30 text-[11px] leading-relaxed">
