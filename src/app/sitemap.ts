@@ -47,6 +47,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     },
     {
+      path: "/papo-fit",
+      alterado: "2026-11-30",
+      changeFrequency: "monthly" as const,
+      priority: 0.8,
+    },
+    {
       path: "/pfc-visita",
       alterado: "2026-10-22",
       changeFrequency: "monthly" as const,

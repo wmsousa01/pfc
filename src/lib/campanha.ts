@@ -33,9 +33,16 @@ export function diasParaAcabar(agora: Date = new Date()): number {
   return Math.max(0, Math.ceil((new Date(CAMPANHA.ate).getTime() - agora.getTime()) / 86_400_000) - 1);
 }
 
+/**
+ * Quadros novos que ficam fora do fundador por terem oferta própria. O PFC
+ * Papo Fit tem a de lançamento em /papo-fit (20% nos 3 primeiros meses), e os
+ * descontos não se somam (decisão do usuário em 30/11/2026).
+ */
+const FORA_DO_FUNDADOR = new Set(["pfc-papo-fit"]);
+
 /** Quadros que entram na oferta de fundador: os novos com cota ainda livre. */
 export const quadrosFundador = (): Quadro[] =>
-  quadros.filter((q) => q.isNew && q.cota && q.cota.status !== "vendida");
+  quadros.filter((q) => q.isNew && q.cota && q.cota.status !== "vendida" && !FORA_DO_FUNDADOR.has(q.slug));
 
 export const ehQuadroFundador = (slug: string) => quadrosFundador().some((q) => q.slug === slug);
 
