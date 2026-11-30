@@ -41,7 +41,7 @@ export const SEGMENTOS: { label: string; quadro: string | null }[] = [
   { label: "Indústria", quadro: "papo-fora-da-caixa" },
   { label: "Educação / Escola / Cursos", quadro: "pfc-news" },
   { label: "Tecnologia / Advocacia / Comunicação", quadro: "pfc-news" },
-  { label: "Saúde / Clínica / Estética", quadro: null },
+  { label: "Saúde / Clínica / Estética", quadro: "pfc-papo-fit" },
   { label: "Outro", quadro: null },
 ];
 
