@@ -14,6 +14,8 @@ const nextConfig = {
       "/ao-vivo/tela/[token]/placa/[id]": ["./assets/fonts/**"],
       // Artes dos posts (Anton e Noto Sans lidas em runtime pelas server actions da página).
       "/admin/fotos": ["./assets/fonts/**"],
+      // Agenda da semana montada com Anton e Noto Sans (server action da página).
+      "/admin/agenda/semana": ["./assets/fonts/**"],
     },
   },
   images: {
