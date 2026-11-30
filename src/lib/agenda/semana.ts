@@ -1,16 +1,14 @@
 import "server-only";
 import { randomUUID } from "crypto";
-import { isGeminiConfigured } from "@/lib/producao/gemini";
 import { themeOf } from "@/lib/producao/quadros";
 import { LOGO_PATH, download, signedUrls, upload } from "@/lib/producao/store";
 import { MetaError, igContainerStatus, igCreateImage, igPublish } from "@/lib/social/meta";
 import { activeConnection, revokeConnection } from "@/lib/social/store";
 import { logoDoQuadro, pessoasDaArte } from "./arte";
-import { chamada, diaCompleto, gerarCenaSemana, type CardSemana } from "./cena";
-import { imagemDe } from "./materiais";
+import { chamada, diaCompleto } from "./cena";
+import { montarArteSemana, type CardSemana } from "./semana-arte";
 import {
   addDays,
-  apresentadoresDoEpisodio,
   db,
   getArte,
   materiaisDe,
@@ -25,7 +23,7 @@ import { ehGravado } from "./store";
 /**
  * Agenda da semana: uma arte 3:4 com todos os episódios confirmados de
  * segunda a domingo, um card por episódio, no padrão da arte que a equipe
- * fazia à mão. A referência de cada card é a arte aprovada do episódio.
+ * fazia à mão. Cada card leva a arte aprovada do episódio, montada sem IA.
  */
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 500);
@@ -74,13 +72,12 @@ export function legendaSemana(itens: ItemSemana[]): string {
 }
 
 export async function gerarArteSemana(segunda: string, primeiroHoje: boolean, actor: string): Promise<SemanaArte> {
-  if (!isGeminiConfigured()) throw new Error("A agenda da semana precisa do Gemini (GOOGLE_AI_API_KEY).");
   const itens = await episodiosDaSemana(segunda);
   if (itens.length === 0) throw new Error("Nenhum episódio confirmado nesta semana.");
 
   const cards = await cardsDaSemana(itens);
   const logoPfc = await download(LOGO_PATH);
-  const jpeg = await gerarCenaSemana(cards, logoPfc ? { buf: logoPfc, mime: "image/png" } : null, primeiroHoje);
+  const jpeg = await montarArteSemana(cards, logoPfc, primeiroHoje);
 
   const id = randomUUID();
   const path = `agenda/semanas/${segunda}/${id}.jpg`;
@@ -97,38 +94,31 @@ export async function gerarArteSemana(segunda: string, primeiroHoje: boolean, ac
   return data as SemanaArte;
 }
 
-/** Um card por episódio, com a arte aprovada como referência (ou as fotos, sem ela). */
+/** Um card por episódio, com a arte aprovada dele (ou uma foto de quem participa, sem ela). */
 export async function cardsDaSemana(itens: ItemSemana[]): Promise<CardSemana[]> {
   const cards: CardSemana[] = [];
   for (const { ep, convidados } of itens) {
     const t = themeOf(ep.quadro);
-    const arte = ep.arte_id ? await getArte(ep.arte_id) : null;
-    const arteImg = arte ? await imagemDe(arte.feed_path) : null;
-    const hosts = await apresentadoresDoEpisodio(ep);
-    // Quem é pessoa e quem é marca (Don Sanchez é a barbearia): mesmo com a arte aprovada,
-    // o card precisa saber, senão conta dois convidados e duplica o único que é gente.
-    const todas = await pessoasDaArte(ep, convidados, await materiaisDe(ep.id));
-    // Sem arte aprovada, as fotos e o logo do quadro entram direto.
-    const pessoas = arteImg ? [] : todas;
-    const logo = arteImg ? null : await logoDoQuadro(ep.quadro);
+    const arteRow = ep.arte_id ? await getArte(ep.arte_id) : null;
+    const arte = arteRow ? await download(arteRow.feed_path) : null;
+    let foto: Buffer | null = null;
+    let logo: Buffer | null = null;
+    if (!arte) {
+      const pessoas = await pessoasDaArte(ep, convidados, await materiaisDe(ep.id));
+      const comFoto = pessoas.filter((p) => p.img && !p.marca);
+      foto = (comFoto.find((p) => !p.host) ?? comFoto[0])?.img?.buf ?? null;
+      if (!foto) logo = await logoDoQuadro(ep.quadro);
+    }
     const a = ep.briefing?.arte;
     cards.push({
       quadro: t,
       inicio: ep.inicio,
-      arte: arteImg,
-      pessoas,
+      arte,
+      foto,
+      logo,
       gravado: ehGravado(ep),
-      logo: logo ? { buf: logo, mime: "image/png" } : null,
-      convidados: convidados.map((c) => ({
-        nome: c.nome,
-        papel: c.cargo || "",
-        marca: todas.some((p) => p.marca && p.nome === c.nome),
-        // Sem foto (e sem frames) ele ficou fora da arte do episódio: no card, só o nome.
-        semFoto: !todas.some((p) => !p.marca && !p.host && p.nome === c.nome),
-      })),
-      apresentadores: hosts.map((h) => h.nome),
-      headline: a?.l1 ? { l1: a.l1, l2: a.l2, ...(a.l3 ? { l3: a.l3 } : {}) } : { l1: (ep.tema ?? t.name).toUpperCase(), l2: "" },
-      topicos: a?.topicos ?? null,
+      convidados: convidados.map((c) => c.nome),
+      headline: a?.l1 ? [a.l1, a.l2, a.l3].filter(Boolean).join(" ") : ep.tema ?? t.name,
     });
   }
   return cards;
