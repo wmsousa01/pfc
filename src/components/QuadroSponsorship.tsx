@@ -1,7 +1,16 @@
 import CampanhaFundador from "@/components/CampanhaFundador";
 import QuadroLogo from "@/components/QuadroLogo";
 import { quadros, quadroSponsorship, whatsapp, type CotaStatus } from "@/lib/config";
-import { WhatsAppIcon } from "@/components/icons";
+import { WhatsAppIcon, ArrowRight } from "@/components/icons";
+import { LANCAMENTO, PAPO_FIT_SLUG } from "@/lib/papo-fit";
+
+/** Quadros com página própria de lançamento: o card leva até a condição. */
+const LANCAMENTOS: Record<string, { href: string; texto: string }> = {
+  [PAPO_FIT_SLUG]: {
+    href: "/papo-fit",
+    texto: `-${LANCAMENTO.descontoPercent}% nos ${LANCAMENTO.meses} primeiros meses`,
+  },
+};
 
 /**
  * Vitrine do patrocínio por quadro (/parcerias#patrocinio-por-quadro).
@@ -160,6 +169,20 @@ export default function QuadroSponsorship() {
                       );
                     })}
                   </div>
+                )}
+                {LANCAMENTOS[q.slug] && (
+                  <a
+                    href={LANCAMENTOS[q.slug].href}
+                    className="group flex items-center justify-between gap-2 rounded-xl border border-gold-500/40 bg-gold-500/[0.06] px-3 py-2.5 hover:border-gold-500 transition-colors"
+                  >
+                    <span className="flex flex-col">
+                      <span className="text-gold-400 text-[10px] font-black uppercase tracking-widest">
+                        Condição de lançamento
+                      </span>
+                      <span className="text-white text-xs font-semibold">{LANCAMENTOS[q.slug].texto}</span>
+                    </span>
+                    <ArrowRight className="w-4 h-4 text-gold-400 group-hover:translate-x-0.5 transition-transform" />
+                  </a>
                 )}
                 <a
                   href={whatsapp(
