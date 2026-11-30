@@ -160,7 +160,13 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
   // Posições: apresentador(es) à esquerda, convidado(s) à direita. Sozinho, à direita com o texto à esquerda.
   // Na foto base as pessoas já estão lá: só os logos entram como imagem.
   const descPessoas = c.pessoas.filter((p) => !baseI || p.marca).map((p) => {
-    const lado = solo ? "à DIREITA, grande, da cintura ou do peito para cima" : p.host ? "à ESQUERDA" : "à DIREITA, em primeiro plano, com presença dominante";
+    const lado = solo
+      ? "à DIREITA, grande, da cintura ou do peito para cima"
+      : p.host
+        ? "à ESQUERDA"
+        : f === "story"
+          ? "à DIREITA, no mesmo plano e na mesma escala de quem está à esquerda"
+          : "à DIREITA, em primeiro plano, com presença dominante";
     if (p.marca) {
       const i = add(`LOGOTIPO de ${p.nome} (convidado: clube/empresa — NÃO é uma pessoa).`, p.img!);
       return `- IMAGEM ${i}: logotipo de ${p.nome} — ${p.papel}. ${p.nome} é um clube/empresa, NÃO uma pessoa: o logotipo, grande e fiel à imagem, ${marcaNoLugar ? `ocupa o lugar do convidado ${lado}` : "fica em destaque ao lado do convidado, junto do nome"}. Não desenhar nenhuma pessoa para representá-lo, nem ninguém com o uniforme ou o escudo dele.`;
@@ -199,6 +205,12 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
   }
   if (!c.logo) textos.push(`NOME DO PROGRAMA em texto simples no topo: "${c.quadro.name.toUpperCase()}" (sem desenhar símbolo nem logotipo)`);
 
+  // Story com 2+ pessoas: cada uma na sua faixa vertical, para ninguém ficar atrás de ninguém.
+  const gente = c.pessoas.filter((p) => !p.marca);
+  const faixas =
+    gente.length === 2
+      ? `${gente[0].semNome ? "o apresentador" : gente[0].nome} ocupa só a metade ESQUERDA da arte e ${gente[1].semNome ? "o convidado" : gente[1].nome} só a metade DIREITA`
+      : `cada pessoa ocupa só a sua faixa vertical (1/${gente.length} da largura), da esquerda para a direita: ${gente.map((p) => (p.semNome ? (p.host ? "o apresentador" : "o convidado") : p.nome)).join(", ")}`;
   const composicao = baseI
     ? f === "thumb"
       ? `COMPOSIÇÃO 16:9 A PARTIR DA FOTO BASE
@@ -222,7 +234,12 @@ ${c.logo ? "- Logotipo oficial no canto superior esquerdo.\n" : ""}- "${hora.rep
 - ${hosts.length ? "Apresentador à esquerda, convidado à direita" : "As pessoas lado a lado"}, enquadramento cinematográfico de meio corpo, rostos grandes na metade de cima.${marcaNoLugar ? ` O convidado é o logotipo de ${marcaTxt}, grande, sem nenhuma pessoa desse lado.` : ""}
 ${c.logo ? "- Logotipo oficial no topo, centralizado.\n" : ""}- Selo ${c.gravado ? "ESTREIA" : "AO VIVO"}, data, horário e "NO YOUTUBE" na região central, entre as pessoas, sem cobrir rostos.
 - Identificação de cada pessoa ao lado dela, discreta, sem disputar com a headline.
-- Headline gigante na metade de baixo, ocupando 55% a 90% da largura, sem cobrir rostos; tópicos logo abaixo.`;
+- Headline gigante na metade de baixo, ocupando 55% a 90% da largura, sem cobrir rostos; tópicos logo abaixo.${
+            f === "story" && n >= 2
+              ? `
+- PESSOAS SEPARADAS, LADO A LADO, NENHUMA NA FRENTE DA OUTRA: ${faixas}, com uma faixa estreita do cenário visível entre os corpos, de cima a baixo. Nenhuma parte de uma pessoa (ombro, braço, cabeça, objeto na mão) entra na faixa da outra nem passa na frente dela. Todas no mesmo plano, na mesma escala e com os olhos na mesma altura, de meio corpo (da cintura para cima), de frente para a câmera, com a cabeça inteira dentro da arte e folga até as bordas: nenhum rosto cortado.`
+              : ""
+          }`;
 
   const prompt = `ARTE PROMOCIONAL CINEMATOGRÁFICA PREMIUM — ${quadroNome(c.quadro)}
 ${f === "thumb" ? `Thumbnail ${c.gravado ? "do episódio" : "da live"} no YouTube` : c.gravado ? "Divulgação da estreia do episódio gravado no YouTube" : "Divulgação do episódio ao vivo no YouTube"}${c.tema ? `, tema: ${c.tema}` : ""}.
