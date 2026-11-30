@@ -1,6 +1,6 @@
 "use server";
 
-import { gravarLead } from "@/lib/indicacoes-store";
+import { CUPOM_INVALIDO, MSG_CUPOM_INVALIDO, gravarLead } from "@/lib/indicacoes-store";
 import {
   DURACOES,
   OBJETIVOS,
@@ -77,8 +77,10 @@ export async function enviarPlano(_prev: EnvioState, fd: FormData): Promise<Envi
     {
       interesse: orc.linhas.map((l) => l.label).join(", "),
       quadro: selecao.quadros[0] ?? (selecao.modalidades[0]?.split(":")[0] || null),
+      cupom: str(fd.get("cupom"), 60),
     },
   );
+  if (error === CUPOM_INVALIDO) return { ok: false, error: MSG_CUPOM_INVALIDO, resumo: null };
   if (error) return { ok: false, error: "Não foi possível enviar agora. Fale direto no WhatsApp.", resumo: texto };
 
   return { ok: true, error: null, resumo: texto };

@@ -1,6 +1,6 @@
 "use server";
 
-import { gravarLead } from "@/lib/indicacoes-store";
+import { CUPOM_INVALIDO, MSG_CUPOM_INVALIDO, gravarLead } from "@/lib/indicacoes-store";
 import { PACOTES, PAPO_FIT_SLUG } from "@/lib/papo-fit";
 
 export type PapoFitFormState = {
@@ -41,9 +41,10 @@ export async function enviarInteresse(
       message: `PFC Papo Fit · pacote: ${pacote} (oferta de lançamento)`,
       source: "papo-fit",
     },
-    { interesse: `PFC Papo Fit · ${pacote}`, quadro: PAPO_FIT_SLUG },
+    { interesse: `PFC Papo Fit · ${pacote}`, quadro: PAPO_FIT_SLUG, cupom: String(formData.get("cupom") ?? "") },
   );
 
+  if (error === CUPOM_INVALIDO) return { ok: false, error: MSG_CUPOM_INVALIDO };
   if (error) {
     return { ok: false, error: "Não foi possível enviar agora. Fale direto no WhatsApp." };
   }
