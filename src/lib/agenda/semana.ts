@@ -20,6 +20,7 @@ import {
   type Semana,
   type SemanaArte,
 } from "./store";
+import { ehGravado } from "./store";
 
 /**
  * Agenda da semana: uma arte 3:4 com todos os episódios confirmados de
@@ -116,7 +117,7 @@ export async function cardsDaSemana(itens: ItemSemana[]): Promise<CardSemana[]> 
       inicio: ep.inicio,
       arte: arteImg,
       pessoas,
-      gravado: !!(ep.video_drive_id || ep.video_arquivo_id),
+      gravado: ehGravado(ep),
       logo: logo ? { buf: logo, mime: "image/png" } : null,
       convidados: convidados.map((c) => ({
         nome: c.nome,

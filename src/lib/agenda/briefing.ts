@@ -1,7 +1,7 @@
 import "server-only";
 import { TEXT_MODEL, generate } from "@/lib/producao/gemini";
 import { QUADROS, isQuadroId } from "@/lib/producao/quadros";
-import { quandoLongo, type Apresentador, type Briefing, type Convidado, type Episodio } from "./store";
+import { ehGravado, quandoLongo, type Apresentador, type Briefing, type Convidado, type Episodio } from "./store";
 
 function sobre(c: Convidado): string {
   const ig = c.ig_perfil && !c.ig_perfil.erro ? c.ig_perfil : null;
@@ -35,7 +35,13 @@ export async function gerarBriefing(ep: Episodio, convidados: Convidado[], hosts
   const pessoas = semConvidado
     ? "Sem convidado: o episódio é o apresentador conduzindo o tema da semana."
     : `Convidado(s):\n${convidados.map(sobre).join("\n\n")}`;
-  const prompt = `Você é produtor do podcast "${quadro}", do Fora da Caixa (Mogi Guaçu, SP), gravado ao vivo no YouTube.
+  // Gravado antes (PFC Visita, recesso de fim de ano): estreia no YouTube, nada de "ao vivo".
+  const estreia = ehGravado(ep);
+  const prompt = `Você é produtor do podcast "${quadro}", do Fora da Caixa (Mogi Guaçu, SP), ${
+    estreia
+      ? "e este episódio já foi GRAVADO: vai ao ar como ESTREIA no YouTube, no dia e horário abaixo. Não é ao vivo: não escreva \"ao vivo\", \"live\" nem \"mande perguntas no chat\" em nenhum texto."
+      : "gravado ao vivo no YouTube."
+  }
 Episódio: ${quandoLongo(ep.inicio)}, cerca de ${ep.duracao_min} minutos.${apresenta}${ep.tema ? `\nTema definido pela equipe: ${ep.tema}` : ""}
 
 ${pessoas}
@@ -49,9 +55,9 @@ ${
 - pauta: 4 a 5 blocos na ordem da conversa (abertura, trajetória, os temas dele, o que ele divulga, fechamento), com 2 a 4 perguntas abertas e curtas em cada bloco.`
 }
 - cuidados: o que evitar ou tratar com cuidado (temas sensíveis, promessas, termos técnicos a explicar). Uma ou duas frases; vazio se não houver.
-- titulo_live: título da live no YouTube, até 90 caracteres, ${semConvidado ? "com o gancho do tema" : "com o nome do convidado e o gancho do tema"}, sem caixa alta inteira e sem emoji.
-- descricao_yt: descrição da live, 3 parágrafos curtos: o que vai rolar, ${semConvidado ? "por que o tema importa para a região" : `quem é o convidado (com ${handles.join(", ") || "o @ dele, se houver"})`}, e o convite para assistir ao vivo e mandar perguntas no chat.
-- legenda_ig: legenda do post de divulgação no Instagram: gancho na primeira linha, data e horário (${quandoLongo(ep.inicio)}), "ao vivo no YouTube, link na bio", ${semConvidado ? "" : `marque ${handles.join(" ") || "o convidado"}, `}e termine com 3 a 5 hashtags incluindo #ForaDaCaixa e #MogiGuaçu.
+- titulo_live: título ${estreia ? "do vídeo" : "da live"} no YouTube, até 90 caracteres, ${semConvidado ? "com o gancho do tema" : "com o nome do convidado e o gancho do tema"}, sem caixa alta inteira e sem emoji.
+- descricao_yt: descrição ${estreia ? "do vídeo" : "da live"}, 3 parágrafos curtos: ${estreia ? "do que o episódio trata" : "o que vai rolar"}, ${semConvidado ? "por que o tema importa para a região" : `quem é o convidado (com ${handles.join(", ") || "o @ dele, se houver"})`}, e ${estreia ? "o convite para assistir à estreia e comentar" : "o convite para assistir ao vivo e mandar perguntas no chat"}.
+- legenda_ig: legenda do post de divulgação no Instagram: gancho na primeira linha, data e horário (${quandoLongo(ep.inicio)}), ${estreia ? '"estreia no YouTube, link na bio"' : '"ao vivo no YouTube, link na bio"'}, ${semConvidado ? "" : `marque ${handles.join(" ") || "o convidado"}, `}e termine com 3 a 5 hashtags incluindo #ForaDaCaixa e #MogiGuaçu.
 - arte: a arte de divulgação.
   - l1, l2, l3: headline em MAIÚSCULAS, frase só quebrada em linhas: l1 até 4 palavras (gancho, sai menor), l2 até 2 palavras (destaque colorido), l3 até 2 palavras (complemento; vazio se não precisar). Sobre o TEMA, não o nome. Ex.: "POR TRÁS DA FARDA" / "UMA PARCERIA" / "DE CONFIANÇA".
   - topicos: 3 ou 4 palavras-chave do tema separadas por " • ", em MAIÚSCULAS (ex.: "DISCIPLINA • TREINAMENTO • SEGURANÇA PÚBLICA").

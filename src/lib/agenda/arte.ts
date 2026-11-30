@@ -22,6 +22,7 @@ import {
   type Episodio,
   type Material,
 } from "./store";
+import { ehGravado } from "./store";
 
 /**
  * Artes de divulgação do episódio. Dois modos: "ia" (o Gemini desenha a
@@ -406,7 +407,7 @@ export async function gerarArtes(ep: Episodio, convidados: Convidado[], h: Headl
     const a = ep.briefing?.arte;
     out = await gerarCenas({
       frames: await framesDaArte(materiais),
-      gravado: !!(ep.video_drive_id || ep.video_arquivo_id),
+      gravado: ehGravado(ep),
       quadro: t,
       inicio: ep.inicio,
       hoje: opts.hoje,

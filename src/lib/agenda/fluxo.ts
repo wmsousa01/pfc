@@ -27,6 +27,7 @@ import {
   getArte,
   getEpisodio,
   logAgenda,
+  ehGravado,
   naoEstreou,
   newToken,
   quandoLongo,
@@ -135,7 +136,7 @@ export async function agendar(quadro: QuadroId, inicio: string, dados: NovoConvi
  * Sem `dados`, sai sem convidado (PFC News: só o apresentador da semana).
  */
 export async function criarEpisodio(
-  ep: { quadro: QuadroId; inicio: string; duracao_min: number; tema: string | null },
+  ep: { quadro: QuadroId; inicio: string; duracao_min: number; tema: string | null; gravado?: boolean },
   dados: NovoConvidado | null,
   actor: string | null
 ): Promise<{ episodioId: string; convidado: Convidado | null }> {
@@ -186,6 +187,25 @@ export async function sincronizarAgenda(epId: string, actor: string): Promise<vo
 }
 
 // ---- Status ----
+
+/**
+ * Gravado antes (ex.: recesso de fim de ano): vai ao ar como estreia, com o vídeo
+ * agendado no YouTube, em vez de live. A live que já existia sai do ar.
+ */
+export async function marcarGravado(epId: string, gravado: boolean, actor: string): Promise<void> {
+  const ep = await mustGet(epId);
+  if (ep.status === "cancelado") throw new Error("Episódio cancelado.");
+  if (!gravado && ep.quadro === "pfc-visita") throw new Error("O PFC Visita é sempre gravado.");
+  if (!gravado && (ep.video_drive_id || ep.video_arquivo_id)) throw new Error("Já tem vídeo ligado: ele vai ao ar como estreia.");
+  if (gravado && ep.yt_broadcast_id) {
+    await deleteBroadcast(ep.yt_broadcast_id);
+    await updateEpisodio(ep.id, { yt_broadcast_id: null });
+    await logAgenda(ep.id, actor, "apagou a live (o episódio vai ao ar como estreia)");
+  }
+  await updateEpisodio(ep.id, { gravado });
+  await logAgenda(ep.id, actor, gravado ? "marcou como gravado: vai ao ar como estreia" : "voltou para ao vivo");
+  await sincronizarAgenda(ep.id, actor);
+}
 
 export async function confirmar(epId: string, actor: string): Promise<void> {
   const ep = await mustGet(epId);
@@ -321,7 +341,7 @@ function liveInput(ep: Episodio, convidados: Convidado[]) {
 export async function sincronizarLive(epId: string, actor: string): Promise<string> {
   const ep = await mustGet(epId);
   if (ep.status !== "confirmado") throw new Error("Confirme o episódio antes de criar a live.");
-  if (ep.video_drive_id || ep.video_arquivo_id) throw new Error("Episódio gravado: ele vai para o YouTube pelo envio do vídeo, não por live.");
+  if (ehGravado(ep)) throw new Error("Episódio gravado: ele vai para o YouTube pelo envio do vídeo, como estreia, não por live.");
   if (!(await connectedChannel())) throw new Error("Canal do YouTube não conectado (/admin/producao/config).");
   const convidados = await convidadosDe(ep.id);
   const input = liveInput(ep, convidados);
@@ -446,7 +466,7 @@ export async function runAgendaQueue(): Promise<{ instagram: number; semanas: nu
   // só estreia se o vídeo subiu: sem ele, fica confirmado e a tela pede para reagendar.
   const { data: passados } = await db()
     .from("agenda_episodios")
-    .select("id, quadro, inicio, duracao_min, video_drive_id, video_arquivo_id, yt_video_id")
+    .select("id, quadro, inicio, duracao_min, gravado, video_drive_id, video_arquivo_id, yt_video_id")
     .eq("status", "confirmado")
     .lt("inicio", agora);
   let realizados = 0;

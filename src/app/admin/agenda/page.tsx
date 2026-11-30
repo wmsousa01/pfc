@@ -12,6 +12,7 @@ import {
   type Convidado,
   type Episodio,
 } from "@/lib/agenda/store";
+import { ehGravado } from "@/lib/agenda/store";
 import { site } from "@/lib/config";
 import { QUADROS, QUADRO_IDS, isQuadroId } from "@/lib/producao/quadros";
 import { REAGENDOU } from "@/lib/agenda/fluxo";
@@ -165,6 +166,9 @@ export default async function AgendaPage({ searchParams }: { searchParams: { mes
         <span className="truncate">{nomeDo(e.quadro)}</span>
       </div>
       <p className="text-white text-[13px] font-medium leading-snug line-clamp-2 mt-1">{nomes(e.id)}</p>
+      {e.status !== "cancelado" && ehGravado(e) && (
+        <p className="text-[10px] mt-1 mr-1 inline-block rounded border border-red-500/40 bg-red-500/10 text-red-300 px-1.5 py-0.5">▶ Estreia</p>
+      )}
       {e.status !== "cancelado" && reagendadoDe(e.id) && (
         <p className="text-[10px] mt-1 inline-block rounded border border-yellow-500/40 bg-yellow-500/10 text-yellow-300 px-1.5 py-0.5">
           ↪ Reagendado · era {reagendadoDe(e.id)}
@@ -362,6 +366,13 @@ export default async function AgendaPage({ searchParams }: { searchParams: { mes
                 <input type="number" name="duracao" defaultValue={90} min={15} step={15} className={`${input} w-24`} title="Duração (min)" />
                 <input name="tema" placeholder="Tema (obrigatório sem convidado)" className={`${input} w-72`} />
               </div>
+              <label className="flex items-start gap-2 text-sm text-white/70 max-w-2xl">
+                <input type="checkbox" name="gravado" value="1" className="mt-1 accent-yellow-500" />
+                <span>
+                  Já gravado: vai ao ar como <b className="text-white">estreia</b> no YouTube na data e hora acima, sem live
+                  (ex.: episódios gravados antes do recesso). O vídeo sobe pela central de arquivos e fica agendado.
+                </span>
+              </label>
               <div className="flex flex-wrap gap-2">
                 <input name="nome" placeholder="Nome do convidado (vazio = sem convidado)" className={`${input} w-72`} />
                 <input name="instagram" placeholder="@instagram" className={`${input} w-40`} />
