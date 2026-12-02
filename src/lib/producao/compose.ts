@@ -164,22 +164,7 @@ export async function prepareLogo(logo: Buffer): Promise<Buffer> {
   const { data, info } = await sharp(logo).flatten({ background: "#ffffff" }).raw().toBuffer({ resolveWithObject: true });
   const { width: w, height: h } = info;
   if (Math.max(data[0], data[1], data[2]) < 60) return removeDarkBackground(data, w, h);
-  // Escuro "dentro do amarelo" = tem amarelo à esquerda, à direita, em cima e
-  // embaixo (o microfone). As letras ao lado do quadrado — mesmo debaixo da
-  // seta do logo do PFC — não ficam cercadas.
-  const isYellow = (i: number) => data[i * 3] > 180 && data[i * 3 + 1] > 120 && data[i * 3 + 2] < 110;
-  const row = new Uint8Array(w * h);
-  const inside = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) {
-    let first = -1, last = -1;
-    for (let x = 0; x < w; x++) if (isYellow(y * w + x)) (first < 0 && (first = x), (last = x));
-    for (let x = first + 1; x < last; x++) row[y * w + x] = 1;
-  }
-  for (let x = 0; x < w; x++) {
-    let first = -1, last = -1;
-    for (let y = 0; y < h; y++) if (isYellow(y * w + x)) (first < 0 && (first = y), (last = y));
-    for (let y = first + 1; y < last; y++) inside[y * w + x] = row[y * w + x];
-  }
+  const inside = darkInsideColor(data, w, h);
 
   const out = Buffer.alloc(w * h * 4);
   for (let i = 0; i < w * h; i++) {
@@ -189,6 +174,54 @@ export async function prepareLogo(logo: Buffer): Promise<Buffer> {
     out.set([r, g, b, a], i * 4);
   }
   return sharp(out, { raw: { width: w, height: h, channels: 4 } }).trim().resize(LOGO_BOX).png().toBuffer();
+}
+
+/**
+ * Traço escuro cercado de cor, sem branco encostado (o microfone no quadrado
+ * amarelo). Olha cada traço inteiro: pela posição, as letras do PFC Visita,
+ * entre a seta e o nome amarelos, contavam como cercadas e saíam falhadas.
+ */
+function darkInsideColor(data: Buffer, w: number, h: number): Uint8Array {
+  const inside = new Uint8Array(w * h);
+  const seen = new Uint8Array(w * h);
+  const isDark = (i: number) => Math.max(data[i * 3], data[i * 3 + 1], data[i * 3 + 2]) < 90;
+  const isWhite = (i: number) => Math.min(data[i * 3], data[i * 3 + 1], data[i * 3 + 2]) > 225;
+  const sides = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (let start = 0; start < w * h; start++) {
+    if (seen[start] || !isDark(start)) continue;
+    const stroke = [start];
+    seen[start] = 1;
+    let edge = 0;
+    let white = 0;
+    for (let n = 0; n < stroke.length; n++) {
+      const i = stroke[n];
+      const x = i % w;
+      const y = (i / w) | 0;
+      let border = false;
+      let nearWhite = false;
+      for (const [dx, dy] of sides) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < w && ny < h) {
+          const j = ny * w + nx;
+          if (!isDark(j)) border = true;
+          else if (!seen[j]) {
+            seen[j] = 1;
+            stroke.push(j);
+          }
+        }
+        // Alguns pixels adiante: a borda suavizada fica entre o traço e o fundo.
+        const fx = x + dx * 5;
+        const fy = y + dy * 5;
+        if (fx >= 0 && fy >= 0 && fx < w && fy < h && isWhite(fy * w + fx)) nearWhite = true;
+      }
+      if (!border) continue;
+      edge++;
+      if (nearWhite) white++;
+    }
+    if (white < edge * 0.1) for (const i of stroke) inside[i] = 1;
+  }
+  return inside;
 }
 
 /**

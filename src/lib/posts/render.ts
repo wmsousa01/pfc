@@ -4,8 +4,9 @@ import opentype from "opentype.js";
 import sharp, { type OverlayOptions } from "sharp";
 import { site, social, youtube } from "@/lib/config";
 import { anton, prepareLogo } from "@/lib/producao/compose";
-import { QUADROS, isQuadroId } from "@/lib/producao/quadros";
+import { QUADROS, isQuadroId, quadroLogoPath } from "@/lib/producao/quadros";
 import { LOGO_PATH, download } from "@/lib/producao/store";
+import { enquadrar } from "./enquadrar";
 import { LIMITE_FOTOS, TAMANHOS, caminhoFotoValido, type FormatoPost, type FotoPost, type NumerosPost, type PedidoPost } from "./tipos";
 
 /**
@@ -69,12 +70,15 @@ function bloco(f: Fonte, linhas: string[], x: number, y: number, tam: number, co
   return { svg: partes.join(""), fim: y + (linhas.length - 1) * tam * entre };
 }
 
-type Tema = { destaque: string; nome: string; seloFundo: string; seloTexto: string };
+/** `logo` é o do quadro, já preparado; sem ele, a arte leva o selo com o nome. */
+type Tema = { destaque: string; nome: string; seloFundo: string; seloTexto: string; logo: Buffer | null };
 
-function tema(quadro: string): Tema {
-  if (!isQuadroId(quadro)) return { destaque: OURO, nome: site.brand, seloFundo: OURO, seloTexto: "#111111" };
+async function tema(quadro: string): Promise<Tema> {
+  if (!isQuadroId(quadro)) return { destaque: OURO, nome: site.brand, seloFundo: OURO, seloTexto: "#111111", logo: null };
   const q = QUADROS[quadro];
-  return { destaque: q.accent[1], nome: q.name, seloFundo: q.selo.bg, seloTexto: q.selo.text };
+  const bruto = await download(quadroLogoPath(quadro)).catch(() => null);
+  const logo = bruto ? await prepareLogo(bruto).catch(() => null) : null;
+  return { destaque: q.accent[1], nome: q.name, seloFundo: q.selo.bg, seloTexto: q.selo.text, logo };
 }
 
 const inteiro = (n: number) => Math.round(n).toLocaleString("pt-BR");
@@ -84,24 +88,32 @@ function compacto(n: number): string {
   return inteiro(n);
 }
 
-/** Moldura comum: faixa de cor, selo do quadro, rodapé com o perfil e a contagem do carrossel. */
+/** Moldura comum: faixa de cor, selo do quadro (o logo entra em `finalizar`), rodapé com o perfil e a contagem do carrossel. */
 function moldura(t: Tema, w: number, h: number, pagina: string | null) {
   const selo = t.nome.toUpperCase();
   const tamSelo = 30;
   const larg = anton().getAdvanceWidth(selo, tamSelo) + 44;
   return [
     `<rect x="0" y="0" width="${w}" height="14" fill="${t.destaque}"/>`,
-    `<rect x="${MX}" y="70" width="${larg}" height="56" rx="10" fill="${t.seloFundo}"/>`,
-    linha("titulo", selo, MX + 22, 110, tamSelo, t.seloTexto),
+    ...(t.logo
+      ? []
+      : [`<rect x="${MX}" y="70" width="${larg}" height="56" rx="10" fill="${t.seloFundo}"/>`, linha("titulo", selo, MX + 22, 110, tamSelo, t.seloTexto)]),
     `<rect x="${MX}" y="${h - 118}" width="${w - 2 * MX}" height="2" fill="#ffffff22"/>`,
     linha("corpo", social.instagramHandle, MX, h - 62, 32, "#ffffffaa"),
     pagina ? linha("corpo", pagina, w - MX, h - 62, 32, "#ffffff77", "end") : "",
   ].join("");
 }
 
-async function finalizar(w: number, h: number, partes: string[], fundo: OverlayOptions[] = []): Promise<Buffer> {
+/** Meio dos logos do alto: o do quadro à esquerda, o do PFC à direita. */
+const MEIO_LOGOS = 98;
+
+async function finalizar(t: Tema, w: number, h: number, partes: string[], fundo: OverlayOptions[] = []): Promise<Buffer> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${partes.join("")}</svg>`;
   const camadas: OverlayOptions[] = [...fundo, { input: Buffer.from(svg), left: 0, top: 0 }];
+  if (t.logo) {
+    const { height = 0 } = await sharp(t.logo).metadata();
+    camadas.push({ input: t.logo, left: MX, top: Math.round(MEIO_LOGOS - height / 2) });
+  }
   const logoBruto = await download(LOGO_PATH).catch(() => null);
   if (logoBruto) {
     const logo = await prepareLogo(logoBruto).catch(() => null);
@@ -109,7 +121,7 @@ async function finalizar(w: number, h: number, partes: string[], fundo: OverlayO
       const { width = 0, height = 0 } = await sharp(logo).metadata();
       const escala = Math.min(1, 150 / Math.max(1, width), 76 / Math.max(1, height));
       const pequeno = await sharp(logo).resize(Math.round(width * escala), Math.round(height * escala)).png().toBuffer();
-      camadas.push({ input: pequeno, left: w - MX - Math.round(width * escala), top: 60 });
+      camadas.push({ input: pequeno, left: w - MX - Math.round(width * escala), top: Math.round(MEIO_LOGOS - (height * escala) / 2) });
     }
   }
   return sharp({ create: { width: w, height: h, channels: 3, background: FUNDO } }).composite(camadas).jpeg({ quality: 92 }).toBuffer();
@@ -123,9 +135,12 @@ async function carregarFoto(path: FotoPost | undefined): Promise<Buffer | null> 
   return download(path).catch(() => null);
 }
 
-/** Foto cobrindo a largura, da borda de cima até `altura` (a arte inteira ou só o alto). */
-async function camadaFoto(foto: Buffer, w: number, altura: number): Promise<OverlayOptions> {
-  return { input: await sharp(foto).rotate().resize(w, altura, { fit: "cover", position: "attention" }).toBuffer(), left: 0, top: 0 };
+/** Abaixo dos logos do alto, para o rosto não ficar atrás deles. */
+const TOPO_ROSTO = 180;
+
+/** Foto cobrindo a arte inteira ou só o alto, sem cortar rosto. `inicioTexto` é onde o texto começa. */
+async function camadaFoto(foto: Buffer, w: number, altura: number, inicioTexto: number): Promise<OverlayOptions> {
+  return { input: await enquadrar(foto, w, altura, { topo: TOPO_ROSTO, base: inicioTexto }), left: 0, top: 0 };
 }
 
 /**
@@ -139,17 +154,18 @@ function sombra(w: number, h: number, topoTexto: number, ate = h, cor = "#000") 
   return `<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="${ini}" x2="0" y2="${ate}"><stop offset="0" stop-color="${cor}" stop-opacity="0"/><stop offset="${meio.toFixed(3)}" stop-color="${cor}" stop-opacity="0.8"/><stop offset="1" stop-color="${cor}" stop-opacity="${final}"/></linearGradient></defs><rect width="${w}" height="${ate}" fill="url(#g)"/>`;
 }
 
-type Tela = { foto: Buffer | null; altura?: number; desenho: (pag: string) => string[] };
+/** `texto` é onde o texto começa: o rosto fica acima, quando a foto permite. */
+type Tela = { foto: Buffer | null; altura?: number; texto?: number; desenho: (pag: string) => string[] };
 
-async function montar(w: number, h: number, telas: Tela[]): Promise<Buffer[]> {
+async function montar(t: Tema, w: number, h: number, telas: Tela[]): Promise<Buffer[]> {
   if (!telas.length) throw new Error("Escolha pelo menos um slide.");
   return Promise.all(
     telas.map(async (tela, i) => {
-      const fundo = tela.foto ? [await camadaFoto(tela.foto, w, tela.altura ?? h)] : [];
+      const fundo = tela.foto ? [await camadaFoto(tela.foto, w, tela.altura ?? h, tela.texto ?? Math.round(h * 0.5))] : [];
       const desenho = tela.desenho(telas.length > 1 ? `${i + 1}/${telas.length}` : "");
       // Foto clara apagava o selo e o logo no alto: uma sombra leve por trás deles.
       const topo = `<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.6"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs><rect width="${w}" height="240" fill="url(#t)"/>`;
-      return finalizar(w, h, tela.foto ? [topo, ...desenho] : desenho, fundo);
+      return finalizar(t, w, h, tela.foto ? [topo, ...desenho] : desenho, fundo);
     })
   );
 }
@@ -168,7 +184,7 @@ function variacaoTexto(v: number | null): string | null {
 
 async function slidesNumeros(p: Extract<PedidoPost, { tipo: "numeros" }>): Promise<Buffer[]> {
   const { w, h } = TAMANHOS["4:5"];
-  const t = tema(p.quadro);
+  const t = await tema(p.quadro);
   const n: NumerosPost = p.numeros;
   const largura = w - 2 * MX;
   const fotoCapa = await carregarFoto(p.fotoCapa);
@@ -254,14 +270,14 @@ async function slidesNumeros(p: Extract<PedidoPost, { tipo: "numeros" }>): Promi
     });
   }
 
-  return montar(w, h, telas);
+  return montar(t, w, h, telas);
 }
 
 // ---------------------------------------------------------------- cartaz (datas e avisos)
 
 async function cartaz(p: Extract<PedidoPost, { tipo: "cartaz" }>): Promise<Buffer> {
   const { w, h } = TAMANHOS[p.formato as FormatoPost] ?? TAMANHOS["4:5"];
-  const t = tema(p.quadro);
+  const t = await tema(p.quadro);
   const largura = w - 2 * MX;
   const foto = await carregarFoto(p.foto);
 
@@ -294,17 +310,18 @@ async function cartaz(p: Extract<PedidoPost, { tipo: "cartaz" }>): Promise<Buffe
     return partes;
   };
 
-  return (await montar(w, h, [{ foto, desenho }]))[0];
+  return (await montar(t, w, h, [{ foto, desenho }]))[0];
 }
 
 // ---------------------------------------------------------------- carrossel de texto
 
-/** Altura da foto no alto do slide de tópico; o texto vem embaixo, no fundo da arte. */
-const ALTURA_FOTO_TOPICO = 640;
+/** A foto do tópico ocupa o que o texto deixa livre, dentro destes limites. */
+const FOTO_TOPICO_MIN = 560;
+const FOTO_TOPICO_MAX = 860;
 
 async function slidesTexto(p: Extract<PedidoPost, { tipo: "texto" }>): Promise<Buffer[]> {
   const { w, h } = TAMANHOS["4:5"];
-  const t = tema(p.quadro);
+  const t = await tema(p.quadro);
   const largura = w - 2 * MX;
   const itens = p.itens.filter((i) => i.titulo.trim() || i.texto.trim() || caminhoFotoValido(i.foto));
   const [fotoCapa, ...fotosItens] = await Promise.all([carregarFoto(p.fotoCapa), ...itens.map((i) => carregarFoto(i.foto))]);
@@ -327,22 +344,24 @@ async function slidesTexto(p: Extract<PedidoPost, { tipo: "texto" }>): Promise<B
 
   itens.forEach((item, i) => {
     const foto = fotosItens[i];
+    const tamNumero = foto ? 120 : 170;
+    const tit = caber("titulo", (item.titulo || " ").toUpperCase(), foto ? 84 : 100, 52, largura, foto ? 2 : 3);
+    const tx = item.texto ? caber("corpo", item.texto, foto ? 40 : 46, 30, largura, foto ? 4 : 9) : null;
+    // Do número ao fim do texto, para a foto crescer quando o texto é curto.
+    const altTexto = 110 + tit.tam * (1 + (tit.linhas.length - 1) * 1.04) + (tx ? 50 + tx.tam * (1 + (tx.linhas.length - 1) * 1.35) : 0);
+    const altura = Math.round(Math.min(FOTO_TOPICO_MAX, Math.max(FOTO_TOPICO_MIN, h - 160 - altTexto)));
     telas.push({
       foto,
-      altura: ALTURA_FOTO_TOPICO,
+      altura,
+      texto: altura - 80,
       desenho: (pag) => {
-        const numeroY = foto ? ALTURA_FOTO_TOPICO + 110 : 400;
-        const tamNumero = foto ? 120 : 170;
-        const tit = caber("titulo", (item.titulo || " ").toUpperCase(), foto ? 84 : 100, 52, largura, foto ? 2 : 3);
+        const numeroY = foto ? altura + 70 : 400;
         // A foto se dissolve no fundo da arte em vez de terminar numa linha reta.
-        const partes = foto ? [sombra(w, h, ALTURA_FOTO_TOPICO - 120, ALTURA_FOTO_TOPICO, FUNDO)] : [];
+        const partes = foto ? [sombra(w, h, altura - 60, altura, FUNDO)] : [];
         partes.push(moldura(t, w, h, pag), linha("titulo", String(i + 1).padStart(2, "0"), MX, numeroY, tamNumero, t.destaque));
         const b = bloco("titulo", tit.linhas, MX, numeroY + 40 + tit.tam, tit.tam, "#ffffff", 1.04);
         partes.push(b.svg);
-        if (item.texto) {
-          const tx = caber("corpo", item.texto, foto ? 40 : 46, 30, largura, foto ? 4 : 9);
-          partes.push(bloco("corpo", tx.linhas, MX, b.fim + 50 + tx.tam, tx.tam, "#ffffffcc", 1.35).svg);
-        }
+        if (tx) partes.push(bloco("corpo", tx.linhas, MX, b.fim + 50 + tx.tam, tx.tam, "#ffffffcc", 1.35).svg);
         return partes;
       },
     });
@@ -358,22 +377,10 @@ async function slidesTexto(p: Extract<PedidoPost, { tipo: "texto" }>): Promise<B
     });
   }
 
-  return montar(w, h, telas);
+  return montar(t, w, h, telas);
 }
 
 // ---------------------------------------------------------------- fotos tratadas
-
-/** Foto cobrindo a arte sem cortar cabeça: se sobra altura, o corte sai mais de baixo do que de cima. */
-async function cobrir(foto: Buffer, w: number, h: number): Promise<Buffer> {
-  const reta = await sharp(foto).rotate().toBuffer({ resolveWithObject: true });
-  const { width, height } = reta.info;
-  if (width / height >= w / h) return sharp(reta.data).resize(w, h, { fit: "cover", position: "attention" }).toBuffer();
-  const alt = Math.round((h * width) / w);
-  return sharp(reta.data)
-    .extract({ left: 0, top: Math.round((height - alt) * 0.2), width, height: alt })
-    .resize(w, h, { fit: "fill" })
-    .toBuffer();
-}
 
 async function encaixar(foto: Buffer, w: number, h: number): Promise<Buffer> {
   const [fundo, inteira] = await Promise.all([
@@ -385,17 +392,17 @@ async function encaixar(foto: Buffer, w: number, h: number): Promise<Buffer> {
 
 async function slidesFotos(p: Extract<PedidoPost, { tipo: "fotos" }>): Promise<Buffer[]> {
   const { w, h } = TAMANHOS[p.formato] ?? TAMANHOS["4:5"];
-  const t = tema(p.quadro);
+  const t = await tema(p.quadro);
   const fotos = await Promise.all(p.fotos.slice(0, LIMITE_FOTOS).map(carregarFoto));
   if (!fotos.length) throw new Error("Trate e marque pelo menos uma foto para o post.");
   if (fotos.some((f) => !f)) throw new Error("Uma das fotos não foi encontrada. Trate a foto de novo.");
   return Promise.all(
     fotos.map(async (foto, i) => {
-      const base = p.inteira ? await encaixar(foto!, w, h) : await cobrir(foto!, w, h);
+      const base = p.inteira ? await encaixar(foto!, w, h) : await enquadrar(foto!, w, h, { topo: p.selo ? TOPO_ROSTO : Math.round(h * 0.1), base: h - 200 });
       if (!p.selo) return sharp(base).jpeg({ quality: 93 }).toBuffer();
       const sombras = `<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.6"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient><linearGradient id="f" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0.75"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs><rect width="${w}" height="240" fill="url(#t)"/><rect y="${h - 280}" width="${w}" height="280" fill="url(#f)"/>`;
       const pagina = fotos.length > 1 ? `${i + 1}/${fotos.length}` : null;
-      return finalizar(w, h, [sombras, moldura(t, w, h, pagina)], [{ input: base, left: 0, top: 0 }]);
+      return finalizar(t, w, h, [sombras, moldura(t, w, h, pagina)], [{ input: base, left: 0, top: 0 }]);
     })
   );
 }

@@ -177,6 +177,39 @@ Liste as pessoas em primeiro plano da IMAGEM 1 (ignore quem está ao fundo, desf
   return (parsed.pessoas ?? []).filter((p) => Array.isArray(p.box) && p.box.length === 4 && p.box[2] > p.box[0] && p.box[3] > p.box[1]);
 }
 
+/**
+ * Cabeças das pessoas em primeiro plano (caixas 0–1000, ymin, xmin, ymax,
+ * xmax), do topo do cabelo ao queixo, para o recorte não cortar ninguém.
+ */
+export async function detectarCabecas(jpeg: Buffer): Promise<[number, number, number, number][]> {
+  const json = await generate(TEXT_MODEL, {
+    contents: [
+      {
+        parts: [
+          {
+            text: "Liste a cabeça de cada pessoa em destaque nesta foto (ignore quem está ao fundo e desfocado), do topo do cabelo até o queixo, orelha a orelha, em coordenadas 0–1000 [ymin, xmin, ymax, xmax]. Lista vazia se não houver pessoa.",
+          },
+          { inlineData: { mimeType: "image/jpeg", data: jpeg.toString("base64") } },
+        ],
+      },
+    ],
+    generationConfig: {
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingLevel: "low" },
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: { cabecas: { type: "ARRAY", items: { type: "ARRAY", items: { type: "INTEGER" } } } },
+        required: ["cabecas"],
+      },
+    },
+  });
+  const parsed = JSON.parse(json.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}") as { cabecas?: number[][] };
+  return (parsed.cabecas ?? []).filter(
+    (b): b is [number, number, number, number] => Array.isArray(b) && b.length === 4 && b[2] > b[0] && b[3] > b[1]
+  );
+}
+
 export type ImagemRef = { legenda: string; data: Buffer; mime: string };
 
 export type AspectRatio = "16:9" | "9:16" | "4:5" | "5:4" | "3:4" | "4:3" | "2:3" | "3:2" | "21:9" | "1:1";
