@@ -10,8 +10,10 @@ import {
   publicarPostAction,
 } from "@/app/admin/fotos/actions";
 import { PRESET_PADRAO, type Preset } from "@/lib/fotos/preset";
+import { SEM_TRATAMENTO, type Ajustes } from "@/lib/fotos/tratamento";
 import type { Pedido, Resposta } from "@/lib/fotos/worker";
 import {
+  LIMITE_FOTOS,
   LIMITE_ITENS,
   MODELOS_CARTAZ,
   PERIODOS,
@@ -26,13 +28,15 @@ import {
   type SlidesNumeros,
 } from "@/lib/posts/tipos";
 import type { QuadroFoto } from "./EditorFotos";
+import PainelFotos, { versaoAtual, type FotoIA, type PromptQuadro } from "./PainelFotos";
 
-type Tipo = "numeros" | "cartaz" | "texto";
+type Tipo = "fotos" | "numeros" | "cartaz" | "texto";
 
-/** Foto já tratada e enviada: o caminho vai para o servidor; a prévia fica só na tela. */
-type Foto = { path: string; previa: string } | null;
+/** Foto já tratada e enviada: o caminho vai para o servidor; a prévia fica só na tela. Com `id`, é da galeria tratada com IA. */
+type Foto = { path: string; previa: string; id?: string } | null;
 
 const TIPOS: { id: Tipo; label: string; dica: string }[] = [
+  { id: "fotos", label: "Fotos", dica: "As fotos tratadas marcadas acima, uma ou carrossel de até 10." },
   { id: "numeros", label: "Números do canal", dica: "Carrossel com os números do YouTube no período." },
   { id: "cartaz", label: "Data ou aviso", dica: "Uma arte: datas comemorativas, live, convidado, episódio novo." },
   { id: "texto", label: "Carrossel de texto", dica: "Capa e um slide por tópico: dicas, listas, bastidores." },
@@ -46,6 +50,9 @@ const ROTULOS_SLIDES: { chave: keyof SlidesNumeros; label: string }[] = [
   { chave: "top", label: "Mais vistos" },
   { chave: "fechamento", label: "Fechamento" },
 ];
+
+/** A foto sobe grande para a versão fiel sair com a resolução do original. */
+const LADO_IA = 4096;
 
 const LEMBRAR_QUADRO = "pfc-fotos-quadro";
 
@@ -78,13 +85,17 @@ function CampoFoto({
   label,
   foto,
   ocupado,
+  galeria,
   onEscolher,
+  onGaleria,
   onTirar,
 }: {
   label: string;
   foto: Foto;
   ocupado: boolean;
+  galeria: NonNullable<Foto>[];
   onEscolher: (f: File) => void;
+  onGaleria: (f: Foto) => void;
   onTirar: () => void;
 }) {
   return (
@@ -103,6 +114,17 @@ function CampoFoto({
           Tratando e enviando a foto…
         </p>
       ) : (
+        <>
+        {galeria.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mb-2">
+            {galeria.map((g, i) => (
+              <button key={g.id} type="button" onClick={() => onGaleria(g)} aria-label={`Usar a foto tratada ${i + 1}`} className="rounded-lg border border-[#2a2a2a] hover:border-gold-500">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={g.previa} alt="" className="w-12 h-12 object-cover rounded-lg" />
+              </button>
+            ))}
+          </div>
+        )}
         <input
           type="file"
           accept="image/jpeg,image/png,image/webp"
@@ -114,6 +136,8 @@ function CampoFoto({
             e.target.value = "";
           }}
         />
+        {galeria.length > 0 && <p className="text-white/45 text-[11px] mt-1">Arquivo enviado aqui recebe só o ajuste do quadro, sem IA.</p>}
+        </>
       )}
     </div>
   );
@@ -124,14 +148,16 @@ const numeroOuVazio = (v: number | null) => (v == null ? "" : String(Math.round(
 export default function EditorPosts({
   quadros,
   presets,
+  prompts,
   perfis,
 }: {
   quadros: QuadroFoto[];
   presets: Record<string, Preset>;
+  prompts: Record<string, PromptQuadro>;
   perfis: PerfilInstagram[];
 }) {
   const [quadro, setQuadro] = useState(quadros[0]?.id ?? "");
-  const [tipo, setTipo] = useState<Tipo>("numeros");
+  const [tipo, setTipo] = useState<Tipo>("fotos");
   const [gerando, iniciar] = useTransition();
   const [buscando, iniciarBusca] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
@@ -142,6 +168,12 @@ export default function EditorPosts({
   const [legenda, setLegenda] = useState("");
   const [copiada, setCopiada] = useState(false);
   const [montando, iniciarMontagem] = useTransition();
+
+  // Fotos tratadas com o prompt do quadro
+  const [fotosIA, setFotosIA] = useState<FotoIA[]>([]);
+  const [tratandoIA, setTratandoIA] = useState(false);
+  const [comSelo, setComSelo] = useState(true);
+  const [inteira, setInteira] = useState(false);
 
   // Números do canal
   const [periodo, setPeriodo] = useState<PeriodoNumeros>("semana");
@@ -215,12 +247,11 @@ export default function EditorPosts({
   }, []);
 
   /** Trata a foto com o ajuste do quadro, envia ao armazenamento e confere a chegada. */
-  async function prepararFoto(arquivo: File): Promise<Foto> {
-    const ajustes = (presets[quadro] ?? PRESET_PADRAO).ajustes;
+  async function prepararFoto(arquivo: File, ajustes: Ajustes = (presets[quadro] ?? PRESET_PADRAO).ajustes, lado?: number): Promise<NonNullable<Foto>> {
     const seq = ++seqRef.current;
     const blob = await new Promise<Blob>((ok, falha) => {
       esperas.current.set(seq, { ok, falha: (m) => falha(new Error(m)) });
-      const pedido: Pedido = { tipo: "tratar", id: `post-${seq}`, seq, arquivo, ajustes };
+      const pedido: Pedido = { tipo: "tratar", id: `post-${seq}`, seq, arquivo, ajustes, lado };
       worker().postMessage(pedido);
     });
     const envio = await pedirEnvioFotoAction();
@@ -230,6 +261,33 @@ export default function EditorPosts({
     const conf = await conferirFotoAction(envio.path);
     if (!conf.ok) throw new Error(conf.erro ?? "A foto não chegou.");
     return { path: envio.path, previa: URL.createObjectURL(blob) };
+  }
+
+  /** Só as faixas de luz saem antes da IA; cor e luz ficam por conta do prompt. */
+  const prepararParaIA = (arquivo: File) =>
+    prepararFoto(arquivo, { ...SEM_TRATAMENTO, faixas: (presets[quadro] ?? PRESET_PADRAO).ajustes.faixas }, LADO_IA);
+
+  const galeria = fotosIA.flatMap((f) => {
+    const v = versaoAtual(f);
+    return v ? [{ id: f.id, path: v.path, previa: v.url }] : [];
+  });
+  const marcadas = fotosIA.filter((f) => f.usar && versaoAtual(f));
+
+  /** Foto da galeria segue a versão escolhida (fiel ou IA) e some se for removida. */
+  const atual = (f: Foto | undefined): Foto => (f?.id ? galeria.find((g) => g.id === f.id) ?? null : f ?? null);
+
+  /** Terminou de tratar: as fotos entram nos campos que ainda estão sem foto. */
+  function distribuir(prontas: FotoIA[]) {
+    const fotos = prontas.flatMap((f) => {
+      const v = versaoAtual(f);
+      return v && f.usar ? [{ id: f.id, path: v.path, previa: v.url }] : [];
+    });
+    if (!fotos.length) return;
+    const vale = (x: Foto | undefined): Foto => (x && (!x.id || prontas.some((f) => f.id === x.id)) ? x : null);
+    setFotoNumeros((x) => vale(x) ?? fotos[0]);
+    setFotoCartaz((x) => vale(x) ?? fotos[0]);
+    setFotoCapaTexto((x) => vale(x) ?? fotos[0]);
+    setItens((l) => l.map((item, i) => ({ ...item, foto: vale(item.foto) ?? fotos[i + 1] ?? null })));
   }
 
   async function escolherFoto(campo: string, arquivo: File, guardar: (f: Foto) => void) {
@@ -266,18 +324,20 @@ export default function EditorPosts({
     setErro(null);
     setCopiada(false);
     iniciarMontagem(async () => {
-      const r = await montarComIAAction(ideia, quadro);
+      const r = await montarComIAAction(ideia, quadro, tipo === "fotos" ? "cartaz" : tipo);
       if (!r.ok || !r.post) return setErro(r.erro ?? "A IA não conseguiu montar o post.");
       const p = r.post;
       setSlides([]);
       setPublicado(null);
       setLegenda(p.legenda);
+      // Post só de fotos não tem texto na arte: da ideia sai a legenda.
+      if (tipo === "fotos") return;
       if (p.tipo === "texto") {
         setTipo("texto");
         setTituloTexto(p.titulo);
         setSubtitulo(p.subtitulo);
         // Fotos já escolhidas ficam nos slides de mesma posição.
-        setItens((antes) => p.itens.map((item, i) => ({ ...item, foto: antes[i]?.foto ?? null })));
+        setItens((antes) => p.itens.map((item, i) => ({ ...item, foto: atual(antes[i]?.foto) ?? galeria[i + 1] ?? null })));
         setChamadaTexto(p.chamada);
       } else {
         setTipo("cartaz");
@@ -310,8 +370,12 @@ export default function EditorPosts({
   }
 
   function pedido(): PedidoPost | null {
+    if (tipo === "fotos") {
+      const fotos = marcadas.slice(0, LIMITE_FOTOS).map((f) => versaoAtual(f)!.path);
+      return fotos.length ? { tipo, quadro, formato, fotos, selo: comSelo, inteira } : null;
+    }
     if (tipo === "numeros") {
-      return numeros ? { tipo, quadro, numeros, slides: quais, chamada: chamadaNumeros, fotoCapa: fotoNumeros?.path ?? null } : null;
+      return numeros ? { tipo, quadro, numeros, slides: quais, chamada: chamadaNumeros, fotoCapa: atual(fotoNumeros)?.path ?? null } : null;
     }
     if (tipo === "texto") {
       return {
@@ -319,19 +383,19 @@ export default function EditorPosts({
         quadro,
         titulo: tituloTexto,
         subtitulo,
-        itens: itens.map((i) => ({ titulo: i.titulo, texto: i.texto, foto: i.foto?.path ?? null })),
+        itens: itens.map((i) => ({ titulo: i.titulo, texto: i.texto, foto: atual(i.foto)?.path ?? null })),
         chamada: chamadaTexto,
-        fotoCapa: fotoCapaTexto?.path ?? null,
+        fotoCapa: atual(fotoCapaTexto)?.path ?? null,
       };
     }
-    return { tipo, quadro, formato, chapeu, titulo, mensagem, assinatura, foto: fotoCartaz?.path ?? null };
+    return { tipo, quadro, formato, chapeu, titulo, mensagem, assinatura, foto: atual(fotoCartaz)?.path ?? null };
   }
 
-  const fotoEmAndamento = Object.values(tratando).some(Boolean);
+  const fotoEmAndamento = tratandoIA || Object.values(tratando).some(Boolean);
 
   function gerar() {
     const p = pedido();
-    if (!p) return setErro("Busque os números do canal antes de gerar.");
+    if (!p) return setErro(tipo === "fotos" ? "Trate e marque pelo menos uma foto." : "Busque os números do canal antes de gerar.");
     setErro(null);
     setPublicado(null);
     iniciar(async () => {
@@ -339,7 +403,7 @@ export default function EditorPosts({
       if (r.ok && r.slides) {
         setSlides(r.slides);
         // Arte em pé de Stories já sugere publicar como Story.
-        setComoStory(tipo === "cartaz" && formato === "9:16");
+        setComoStory((tipo === "cartaz" || tipo === "fotos") && formato === "9:16");
       } else setErro(r.erro ?? "Não consegui gerar o post.");
     });
   }
@@ -392,51 +456,39 @@ export default function EditorPosts({
   const nomeQuadro = quadros.find((q) => q.id === quadro)?.nome ?? "quadro";
 
   return (
-    <div className="mt-5 grid gap-5 lg:grid-cols-[360px_minmax(0,1fr)] items-start">
+    <div className="mt-5 space-y-5">
+      <section className="rounded-xl border border-[#1f1f1f] bg-[#111] p-4">
+        <h2 className="text-white text-sm font-semibold">1. Quadro</h2>
+        <p className="text-white/50 text-xs mt-0.5">A cor, o selo e o prompt das fotos vêm do quadro.</p>
+        <div className="flex flex-wrap gap-1.5 mt-3">
+          {quadros.map((q) => (
+            <Opcao key={q.id} ativa={quadro === q.id} onClick={() => escolherQuadro(q.id)}>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: q.cor }} aria-hidden />
+                {q.nome}
+              </span>
+            </Opcao>
+          ))}
+        </div>
+      </section>
+
+      <PainelFotos
+        quadro={quadro}
+        nomeQuadro={nomeQuadro}
+        prompts={prompts}
+        fotos={fotosIA}
+        setFotos={setFotosIA}
+        tratando={tratandoIA}
+        setTratando={setTratandoIA}
+        preparar={prepararParaIA}
+        onConcluir={distribuir}
+      />
+
+      <div className="grid gap-5 lg:grid-cols-[360px_minmax(0,1fr)] items-start">
       <div className="space-y-4">
-        <section className="rounded-xl border border-[#1f1f1f] bg-[#111] p-4">
-          <h2 className="text-white text-sm font-semibold">Quadro</h2>
-          <p className="text-white/50 text-xs mt-0.5">A cor, o selo e o tratamento das fotos vêm do quadro.</p>
-          <div className="flex flex-wrap gap-1.5 mt-3">
-            {quadros.map((q) => (
-              <Opcao key={q.id} ativa={quadro === q.id} onClick={() => escolherQuadro(q.id)}>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: q.cor }} aria-hidden />
-                  {q.nome}
-                </span>
-              </Opcao>
-            ))}
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-[#1f1f1f] bg-[#111] p-4 space-y-2.5">
-          <div>
-            <h2 className="text-white text-sm font-semibold">Ideia do post</h2>
-            <p className="text-white/50 text-xs mt-0.5">
-              Conte a ideia e a proposta. A IA escolhe o modelo, escreve os textos e sugere a legenda. Você revisa antes de gerar.
-            </p>
-          </div>
-          <textarea
-            className="admin-input min-h-[120px]"
-            value={ideia}
-            maxLength={2000}
-            onChange={(e) => setIdeia(e.target.value)}
-            placeholder="Ex.: carrossel com 4 lições do episódio com a dona da padaria do centro: começou vendendo na rua, nunca desistiu, cliente é vizinho, qualidade antes de crescer. Tom inspirador."
-            aria-label="Ideia e proposta do post"
-          />
-          <button
-            type="button"
-            onClick={montarComIA}
-            disabled={montando || ideia.trim().length < 10}
-            className="w-full btn-outline rounded-lg py-2 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {montando ? "Montando o post…" : "Montar post com IA"}
-          </button>
-        </section>
-
         <section className="rounded-xl border border-[#1f1f1f] bg-[#111] p-4 space-y-3">
           <div>
-            <h2 className="text-white text-sm font-semibold">Tipo de post</h2>
+            <h2 className="text-white text-sm font-semibold">3. Diretrizes do post</h2>
             <div className="flex flex-wrap gap-1.5 mt-3">
               {TIPOS.map((t) => (
                 <Opcao
@@ -454,8 +506,49 @@ export default function EditorPosts({
               ))}
             </div>
             <p className="text-white/50 text-xs mt-2">{TIPOS.find((t) => t.id === tipo)?.dica}</p>
-            <p className="text-white/45 text-xs mt-1">Toda foto recebe o tratamento do {nomeQuadro}: faixas de luz e acabamento PFC.</p>
+            <p className="text-white/45 text-xs mt-1">Cor e selo do {nomeQuadro}.</p>
           </div>
+
+          {tipo === "fotos" && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap gap-1.5">
+                {(Object.keys(TAMANHOS) as FormatoPost[]).map((f) => (
+                  <Opcao key={f} ativa={formato === f} onClick={() => setFormato(f)}>
+                    {TAMANHOS[f].label}
+                  </Opcao>
+                ))}
+              </div>
+              <div>
+                <span className="admin-label block mb-1">Enquadramento</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <Opcao ativa={!inteira} onClick={() => setInteira(false)}>
+                    Preencher (corta)
+                  </Opcao>
+                  <Opcao ativa={inteira} onClick={() => setInteira(true)}>
+                    Foto inteira
+                  </Opcao>
+                </div>
+              </div>
+              <div>
+                <span className="admin-label block mb-1">Selo do quadro, logo e perfil</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <Opcao ativa={comSelo} onClick={() => setComSelo(true)}>
+                    Com selo
+                  </Opcao>
+                  <Opcao ativa={!comSelo} onClick={() => setComSelo(false)}>
+                    Só a foto
+                  </Opcao>
+                </div>
+              </div>
+              <p className="text-white/55 text-xs">
+                {!marcadas.length
+                  ? "Nenhuma foto tratada marcada ainda."
+                  : marcadas.length > LIMITE_FOTOS
+                    ? `${marcadas.length} fotos marcadas: entram as ${LIMITE_FOTOS} primeiras.`
+                    : `${marcadas.length} foto${marcadas.length > 1 ? "s" : ""} no post, na ordem da galeria.`}
+              </p>
+            </div>
+          )}
 
           {tipo === "numeros" && (
             <>
@@ -521,7 +614,9 @@ export default function EditorPosts({
                   </div>
                   <CampoFoto
                     label="Foto da capa (opcional)"
-                    foto={fotoNumeros}
+                    foto={atual(fotoNumeros)}
+                    galeria={galeria}
+                    onGaleria={setFotoNumeros}
                     ocupado={!!tratando.numeros}
                     onEscolher={(f) => escolherFoto("numeros", f, setFotoNumeros)}
                     onTirar={() => setFotoNumeros(null)}
@@ -570,7 +665,9 @@ export default function EditorPosts({
               </Campo>
               <CampoFoto
                 label="Foto de fundo (opcional)"
-                foto={fotoCartaz}
+                foto={atual(fotoCartaz)}
+                galeria={galeria}
+                onGaleria={setFotoCartaz}
                 ocupado={!!tratando.cartaz}
                 onEscolher={(f) => escolherFoto("cartaz", f, setFotoCartaz)}
                 onTirar={() => setFotoCartaz(null)}
@@ -588,7 +685,9 @@ export default function EditorPosts({
               </Campo>
               <CampoFoto
                 label="Foto da capa (opcional)"
-                foto={fotoCapaTexto}
+                foto={atual(fotoCapaTexto)}
+                galeria={galeria}
+                onGaleria={setFotoCapaTexto}
                 ocupado={!!tratando["capa-texto"]}
                 onEscolher={(f) => escolherFoto("capa-texto", f, setFotoCapaTexto)}
                 onTirar={() => setFotoCapaTexto(null)}
@@ -617,7 +716,9 @@ export default function EditorPosts({
                   />
                   <CampoFoto
                     label="Foto do slide (opcional)"
-                    foto={item.foto ?? null}
+                    foto={atual(item.foto)}
+                    galeria={galeria}
+                    onGaleria={(foto) => setItens((l) => l.map((x, j) => (j === i ? { ...x, foto } : x)))}
                     ocupado={!!tratando[`item-${i}`]}
                     onEscolher={(f) => escolherFoto(`item-${i}`, f, (foto) => setItens((l) => l.map((x, j) => (j === i ? { ...x, foto } : x))))}
                     onTirar={() => setItens((l) => l.map((x, j) => (j === i ? { ...x, foto: null } : x)))}
@@ -634,11 +735,38 @@ export default function EditorPosts({
               </Campo>
             </div>
           )}
+        </section>
 
+        <section className="rounded-xl border border-[#1f1f1f] bg-[#111] p-4 space-y-2.5">
+          <div>
+            <h2 className="text-white text-sm font-semibold">4. Ideia e legenda</h2>
+            <p className="text-white/50 text-xs mt-0.5">
+              {tipo === "fotos" ? "Conte a ideia. A IA sugere a legenda do post." : tipo === "numeros" ? "Conte a ideia. A IA troca para o modelo que combina, escreve os textos e sugere a legenda." : "Conte a ideia. A IA escreve os textos no tipo escolhido e sugere a legenda. Você revisa antes de gerar."}
+            </p>
+          </div>
+          <textarea
+            className="admin-input min-h-[120px]"
+            value={ideia}
+            maxLength={2000}
+            onChange={(e) => setIdeia(e.target.value)}
+            placeholder="Ex.: carrossel com 4 lições do episódio com a dona da padaria do centro: começou vendendo na rua, nunca desistiu, cliente é vizinho, qualidade antes de crescer. Tom inspirador."
+            aria-label="Ideia e proposta do post"
+          />
+          <button
+            type="button"
+            onClick={montarComIA}
+            disabled={montando || ideia.trim().length < 10}
+            className="w-full btn-outline rounded-lg py-2 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {montando ? "Escrevendo…" : tipo === "fotos" ? "Sugerir legenda com IA" : "Montar post com IA"}
+          </button>
+        </section>
+
+        <div className="space-y-2">
           <button
             type="button"
             onClick={gerar}
-            disabled={gerando || fotoEmAndamento || (tipo === "numeros" && !numeros)}
+            disabled={gerando || fotoEmAndamento || (tipo === "numeros" && !numeros) || (tipo === "fotos" && !marcadas.length)}
             className="w-full btn-primary rounded-lg py-3 text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {gerando ? "Gerando…" : fotoEmAndamento ? "Esperando a foto…" : slides.length ? "Gerar de novo" : "Gerar post"}
@@ -648,7 +776,7 @@ export default function EditorPosts({
               {erro}
             </p>
           )}
-        </section>
+        </div>
       </div>
 
       <div className="min-w-0 space-y-4">
@@ -740,7 +868,7 @@ export default function EditorPosts({
                 </div>
               </div>
               {comoStory && slides.length > 1 && <p className="text-white/55 text-xs">Cada slide vira um Story, na ordem. Story não leva legenda.</p>}
-              {!comoStory && slides.length === 1 && formato === "9:16" && tipo === "cartaz" && (
+              {!comoStory && slides.length > 0 && formato === "9:16" && (tipo === "cartaz" || tipo === "fotos") && (
                 <p className="text-yellow-300/80 text-xs">Arte em formato de Stories no feed: o Instagram corta as bordas. Gere em 4:5 para o feed.</p>
               )}
               <button
@@ -764,6 +892,7 @@ export default function EditorPosts({
             </>
           )}
         </section>
+      </div>
       </div>
     </div>
   );

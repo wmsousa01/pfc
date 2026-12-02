@@ -1,6 +1,6 @@
 /**
- * Processa as fotos fora da tela principal e dentro do navegador: o arquivo
- * original não sobe para o servidor, então não há limite de upload nem custo.
+ * Processa as fotos fora da tela principal e dentro do navegador, sem custo e
+ * sem passar pelo limite de upload da função do servidor.
  */
 
 import { analisarFaixas, removerFaixas, type Analise, type Imagem, type ModoDirecao } from "./faixas";
@@ -15,7 +15,7 @@ export type Pedido =
   | { tipo: "previa"; id: string; seq: number; modo: ModoDirecao; ajustes: Ajustes; enquadro: Enquadro }
   | { tipo: "exportar"; id: string; seq: number; modo: ModoDirecao; ajustes: Ajustes; enquadro: Enquadro; qualidade: Qualidade }
   /** Foto de post: tratada inteira, sem recorte (o recorte é feito na arte). */
-  | { tipo: "tratar"; id: string; seq: number; arquivo: File; ajustes: Ajustes };
+  | { tipo: "tratar"; id: string; seq: number; arquivo: File; ajustes: Ajustes; lado?: number };
 
 export type Resposta =
   | { tipo: "aberta"; id: string; largura: number; altura: number }
@@ -159,7 +159,7 @@ const LADO_POST = 2048;
 
 async function tratar(p: Extract<Pedido, { tipo: "tratar" }>) {
   const bitmap = await createImageBitmap(p.arquivo);
-  const foto = reduzir(bitmap, LADO_POST);
+  const foto = reduzir(bitmap, p.lado ?? LADO_POST);
   const analise = analisarFaixas(reduzir(bitmap, LADO_ANALISE), "auto");
   bitmap.close();
   removerFaixas(foto, analise, p.ajustes.faixas / 100);

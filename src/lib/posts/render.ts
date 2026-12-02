@@ -6,7 +6,7 @@ import { site, social, youtube } from "@/lib/config";
 import { anton, prepareLogo } from "@/lib/producao/compose";
 import { QUADROS, isQuadroId } from "@/lib/producao/quadros";
 import { LOGO_PATH, download } from "@/lib/producao/store";
-import { TAMANHOS, caminhoFotoValido, type FormatoPost, type FotoPost, type NumerosPost, type PedidoPost } from "./tipos";
+import { LIMITE_FOTOS, TAMANHOS, caminhoFotoValido, type FormatoPost, type FotoPost, type NumerosPost, type PedidoPost } from "./tipos";
 
 /**
  * Artes dos posts estáticos, no mesmo método das outras artes do site: texto
@@ -361,8 +361,48 @@ async function slidesTexto(p: Extract<PedidoPost, { tipo: "texto" }>): Promise<B
   return montar(w, h, telas);
 }
 
+// ---------------------------------------------------------------- fotos tratadas
+
+/** Foto cobrindo a arte sem cortar cabeça: se sobra altura, o corte sai mais de baixo do que de cima. */
+async function cobrir(foto: Buffer, w: number, h: number): Promise<Buffer> {
+  const reta = await sharp(foto).rotate().toBuffer({ resolveWithObject: true });
+  const { width, height } = reta.info;
+  if (width / height >= w / h) return sharp(reta.data).resize(w, h, { fit: "cover", position: "attention" }).toBuffer();
+  const alt = Math.round((h * width) / w);
+  return sharp(reta.data)
+    .extract({ left: 0, top: Math.round((height - alt) * 0.2), width, height: alt })
+    .resize(w, h, { fit: "fill" })
+    .toBuffer();
+}
+
+async function encaixar(foto: Buffer, w: number, h: number): Promise<Buffer> {
+  const [fundo, inteira] = await Promise.all([
+    sharp(foto).rotate().resize(w, h, { fit: "cover" }).blur(40).modulate({ brightness: 0.45 }).toBuffer(),
+    sharp(foto).rotate().resize(w, h, { fit: "inside" }).toBuffer(),
+  ]);
+  return sharp(fundo).composite([{ input: inteira, gravity: "center" }]).jpeg({ quality: 95 }).toBuffer();
+}
+
+async function slidesFotos(p: Extract<PedidoPost, { tipo: "fotos" }>): Promise<Buffer[]> {
+  const { w, h } = TAMANHOS[p.formato] ?? TAMANHOS["4:5"];
+  const t = tema(p.quadro);
+  const fotos = await Promise.all(p.fotos.slice(0, LIMITE_FOTOS).map(carregarFoto));
+  if (!fotos.length) throw new Error("Trate e marque pelo menos uma foto para o post.");
+  if (fotos.some((f) => !f)) throw new Error("Uma das fotos não foi encontrada. Trate a foto de novo.");
+  return Promise.all(
+    fotos.map(async (foto, i) => {
+      const base = p.inteira ? await encaixar(foto!, w, h) : await cobrir(foto!, w, h);
+      if (!p.selo) return sharp(base).jpeg({ quality: 93 }).toBuffer();
+      const sombras = `<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.6"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient><linearGradient id="f" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0.75"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs><rect width="${w}" height="240" fill="url(#t)"/><rect y="${h - 280}" width="${w}" height="280" fill="url(#f)"/>`;
+      const pagina = fotos.length > 1 ? `${i + 1}/${fotos.length}` : null;
+      return finalizar(w, h, [sombras, moldura(t, w, h, pagina)], [{ input: base, left: 0, top: 0 }]);
+    })
+  );
+}
+
 export async function renderPost(p: PedidoPost): Promise<Buffer[]> {
   if (p.tipo === "numeros") return slidesNumeros(p);
   if (p.tipo === "texto") return slidesTexto(p);
+  if (p.tipo === "fotos") return slidesFotos(p);
   return [await cartaz(p)];
 }
