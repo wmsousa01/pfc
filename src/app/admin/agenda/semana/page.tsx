@@ -157,6 +157,7 @@ export default async function SemanaPage({ searchParams }: { searchParams: { de?
                     {semana.ig_status === "agendado" && semana.ig_publicar_em && <p className="text-violet-300">Programado para {quando(semana.ig_publicar_em)}.</p>}
                     {semana.ig_status === "publicando" && <p className="text-sky-400">Publicando...</p>}
                     {semana.ig_status === "erro" && <p className="text-red-400 break-words">Erro: {semana.ig_erro}</p>}
+                    {semana.ig_status === "publicado" && semana.ig_erro && <p className="text-yellow-300 break-words">{semana.ig_erro}</p>}
                     {semana.ig_status === "publicado" && (
                       <p className="text-emerald-400">
                         ✓ Publicado {semana.ig_post_url && <a href={semana.ig_post_url} target="_blank" className="underline">ver ↗</a>}

@@ -1141,6 +1141,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                   )}
                   {ep.ig_status === "publicando" && <p className="text-sky-400">Publicando...</p>}
                   {ep.ig_status === "erro" && <p className="text-red-400 break-words">Erro: {ep.ig_erro}</p>}
+                  {ep.ig_status === "publicado" && ep.ig_erro && <p className="text-yellow-300 break-words">{ep.ig_erro}</p>}
                   {ep.ig_posts.map((p) => (
                     <p key={p.id} className="text-emerald-400">
                       ✓ {p.formato === "feed" ? "Feed" : "Story"} publicado{" "}

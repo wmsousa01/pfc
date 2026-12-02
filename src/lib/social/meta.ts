@@ -46,6 +46,10 @@ export class MetaError extends Error {
   get contaBloqueada(): boolean {
     return this.code === 368 || /confirm your identity|checkpoint/i.test(this.message);
   }
+  /** O perfil convidado não pode ser marcado (o post em si está certo): dá para publicar sem o convite. */
+  get collabRecusado(): boolean {
+    return this.subcode === 2207066 || /cannot be tagged on this media/i.test(this.message);
+  }
 }
 
 export function isMetaConfigured(): boolean {
@@ -231,6 +235,40 @@ export async function igCreateImage(
     "POST"
   );
   return r.id;
+}
+
+/**
+ * Arte do feed com convite de collab. Se a Meta recusa um dos perfis (em
+ * 02/12/2026 um @ recusado derrubou feed e story), tira só esse e tenta de
+ * novo: o post sai e quem chamou recebe os recusados para avisar a equipe.
+ */
+export async function igCreateImageComCollab(
+  igId: string,
+  token: string,
+  imageUrl: string,
+  opts: { caption?: string; collaborators: string[] }
+): Promise<{ id: string; recusados: string[] }> {
+  let collaborators = opts.collaborators.slice(0, 3);
+  const recusados: string[] = [];
+  for (;;) {
+    try {
+      return { id: await igCreateImage(igId, token, imageUrl, { caption: opts.caption, collaborators }), recusados };
+    } catch (e) {
+      if (!(e instanceof MetaError) || !e.collabRecusado || collaborators.length === 0) throw e;
+      const user = /user @?([\w.]+) cannot be tagged/i.exec(e.message)?.[1]?.toLowerCase();
+      // Sem reconhecer o @ na mensagem, sai sem nenhum convite.
+      const fora = collaborators.filter((c) => c.toLowerCase() === user);
+      recusados.push(...(fora.length ? fora : collaborators));
+      collaborators = fora.length ? collaborators.filter((c) => !fora.includes(c)) : [];
+    }
+  }
+}
+
+/** Aviso para a equipe; null quando a Meta aceitou todos os convites. */
+export function avisoCollab(recusados: string[]): string | null {
+  if (recusados.length === 0) return null;
+  const quem = recusados.map((u) => `@${u}`).join(", ");
+  return `A Meta não aceitou ${quem} como collab, e o feed saiu sem esse convite. Confira se o @ está certo e se o perfil permite ser marcado.`;
 }
 
 /**
