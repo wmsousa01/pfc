@@ -16,16 +16,17 @@ export type PostSugerido =
 const SEM_EMOJI = new RegExp("[\\p{Extended_Pictographic}\\u{FE0F}\\u{200D}]", "gu");
 const arte = (t: unknown, max: number) => (typeof t === "string" ? t.replace(SEM_EMOJI, "").replace(/\s+/g, " ").trim().slice(0, max) : "");
 
-export async function montarPost(ideia: string, quadro: string): Promise<PostSugerido> {
+/** `tipo` é o modelo que a equipe marcou na tela; sem ele, a IA escolhe. */
+export async function montarPost(ideia: string, quadro: string, tipo: "cartaz" | "texto" | null = null): Promise<PostSugerido> {
   const prompt = `Você monta posts estáticos de Instagram para o "Fora da Caixa", ecossistema de podcast e conteúdo regional de Mogi Guaçu (SP). Quadro do post: ${quadro}.
 
 Ideia e proposta escritas pela equipe:
 """${ideia}"""
 
-Escolha o modelo:
+${tipo ? `Use obrigatoriamente o modelo "${tipo}", escolhido pela equipe. Os modelos são:` : "Escolha o modelo:"}
 - "cartaz": uma arte só (data comemorativa, aviso de live, convidado, episódio novo, anúncio, frase).
 - "texto": carrossel com capa e tópicos (dicas, lista, lições, bastidores, passo a passo).
-Respeite o que a equipe pedir; na dúvida, uma ideia com vários pontos vira "texto".
+${tipo ? "" : 'Respeite o que a equipe pedir; na dúvida, uma ideia com vários pontos vira "texto".'}
 
 Regras dos textos da arte:
 - Português do Brasil, ortografia e acentos perfeitos, sem emoji, sem hashtag.
@@ -49,7 +50,7 @@ Legenda do Instagram: até 600 caracteres, tom próximo e local, pode ter emoji,
       responseSchema: {
         type: "OBJECT",
         properties: {
-          tipo: { type: "STRING", enum: ["cartaz", "texto"] },
+          tipo: { type: "STRING", enum: tipo ? [tipo] : ["cartaz", "texto"] },
           formato: { type: "STRING", enum: ["4:5", "1:1", "9:16"] },
           chapeu: { type: "STRING" },
           titulo: { type: "STRING" },
@@ -84,7 +85,7 @@ Legenda do Instagram: até 600 caracteres, tom próximo e local, pode ter emoji,
   if (!titulo) throw new Error("A IA não devolveu um post. Tente descrever a ideia com mais detalhe.");
   const legenda = typeof bruto.legenda === "string" ? bruto.legenda.trim().slice(0, 2200) : "";
 
-  if (bruto.tipo === "texto") {
+  if ((tipo ?? bruto.tipo) === "texto") {
     const itens = (Array.isArray(bruto.itens) ? bruto.itens : [])
       .slice(0, LIMITE_ITENS)
       .map((i: Record<string, unknown>) => ({ titulo: arte(i?.titulo, 100), texto: arte(i?.texto, 500) }))

@@ -38,12 +38,25 @@ export type SlidesNumeros = { capa: boolean; views: boolean; horas: boolean; ins
  */
 export type FotoPost = string | null;
 
+/** Versão de uma foto tratada pela IA: caminho para o post, URL assinada para ver. */
+export type FotoTratada = { path: string; url: string };
+
 export const PASTA_FOTOS = "posts/fotos/";
 export const PASTA_ARTES = "posts/artes/";
 export const caminhoFotoValido = (v: unknown): v is string =>
   typeof v === "string" && /^posts\/fotos\/[0-9a-f-]{36}\.jpg$/.test(v);
 
 export type PedidoPost =
+  | {
+      tipo: "fotos";
+      quadro: string;
+      formato: FormatoPost;
+      fotos: string[];
+      /** Faixa de cor, selo do quadro, logo e @ por cima da foto. */
+      selo: boolean;
+      /** Foto inteira sobre um fundo dela mesma desfocado, em vez de cortar para preencher. */
+      inteira: boolean;
+    }
   | { tipo: "numeros"; quadro: string; numeros: NumerosPost; slides: SlidesNumeros; chamada: string; fotoCapa: FotoPost }
   | {
       tipo: "cartaz";
@@ -93,3 +106,6 @@ export const MODELOS_CARTAZ: Modelo[] = [
 export const SLIDES_PADRAO: SlidesNumeros = { capa: true, views: true, horas: true, inscritos: true, top: true, fechamento: true };
 
 export const LIMITE_ITENS = 8;
+
+/** O carrossel do Instagram aceita até 10 imagens pela API. */
+export const LIMITE_FOTOS = 10;
