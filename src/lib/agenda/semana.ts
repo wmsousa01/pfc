@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { themeOf } from "@/lib/producao/quadros";
 import { LOGO_PATH, download, signedUrls, upload } from "@/lib/producao/store";
-import { MetaError, igContainerStatus, igCreateImage, igPublish } from "@/lib/social/meta";
+import { MetaError, avisoCollab, igContainerStatus, igCreateImageComCollab, igPublish } from "@/lib/social/meta";
 import { activeConnection, revokeConnection } from "@/lib/social/store";
 import { logoDoQuadro, pessoasDaArte } from "./arte";
 import { chamada, diaCompleto } from "./cena";
@@ -173,7 +173,10 @@ async function publicarSemana(segunda: string): Promise<void> {
     const collaborators = Array.from(
       new Set(itens.flatMap((i) => i.convidados.map((c) => c.instagram)).filter((v): v is string => !!v))
     ).slice(0, 3);
-    const container = await igCreateImage(conn.accountId, conn.token, url, { story: false, caption: s.ig_legenda ?? "", collaborators });
+    const { id: container, recusados } = await igCreateImageComCollab(conn.accountId, conn.token, url, {
+      caption: s.ig_legenda ?? "",
+      collaborators,
+    });
     for (let i = 0; i < 6; i++) {
       const st = await igContainerStatus(container, conn.token);
       if (st.code === "FINISHED") break;
@@ -181,7 +184,7 @@ async function publicarSemana(segunda: string): Promise<void> {
       await sleep(5_000);
     }
     const r = await igPublish(conn.accountId, conn.token, container);
-    await upsertSemana(segunda, { ig_status: "publicado", ig_post_url: r.url, ig_erro: null });
+    await upsertSemana(segunda, { ig_status: "publicado", ig_post_url: r.url, ig_erro: avisoCollab(recusados) });
   } catch (e) {
     if (e instanceof MetaError && e.tokenDead && conn) await revokeConnection(conn.id);
     await upsertSemana(segunda, { ig_status: "erro", ig_erro: msg(e) });

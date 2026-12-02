@@ -11,7 +11,7 @@ import {
   setThumbnail,
   updateBroadcast,
 } from "@/lib/producao/youtube-api";
-import { MetaError, igBusinessDiscovery, igContainerStatus, igCreateImage, igPublish } from "@/lib/social/meta";
+import { MetaError, avisoCollab, igBusinessDiscovery, igContainerStatus, igCreateImage, igCreateImageComCollab, igPublish } from "@/lib/social/meta";
 import { activeConnection, revokeConnection } from "@/lib/social/store";
 import { gerarArtes, type OpcoesArte } from "./arte";
 import { gerarBriefing } from "./briefing";
@@ -417,15 +417,19 @@ async function publicarInstagram(epId: string): Promise<void> {
     const urls = await signedUrls([arte.feed_path, arte.story_path]);
 
     const posts = [...ep.ig_posts];
+    let aviso: string | null = null;
     for (const formato of ep.ig_formatos) {
       if (posts.some((p) => p.formato === formato)) continue;
       const url = urls.get(formato === "feed" ? arte.feed_path : arte.story_path);
       if (!url) throw new Error("Não consegui assinar a URL da arte.");
-      const container = await igCreateImage(conn.accountId, conn.token, url, {
-        story: formato === "story",
-        caption: ep.ig_legenda ?? "",
-        collaborators,
-      });
+      let container: string;
+      if (formato === "story") {
+        container = await igCreateImage(conn.accountId, conn.token, url, { story: true });
+      } else {
+        const r = await igCreateImageComCollab(conn.accountId, conn.token, url, { caption: ep.ig_legenda ?? "", collaborators });
+        container = r.id;
+        aviso = avisoCollab(r.recusados);
+      }
       // Imagem costuma ficar pronta na hora; espera até 30 s por garantia.
       for (let i = 0; i < 6; i++) {
         const s = await igContainerStatus(container, conn.token);
@@ -437,8 +441,10 @@ async function publicarInstagram(epId: string): Promise<void> {
       posts.push({ formato, id: r.id, url: r.url });
       await updateEpisodio(ep.id, { ig_posts: posts });
       await logAgenda(ep.id, AUTOMACAO, `publicou no Instagram (${formato})`, r.url ?? undefined);
+      if (formato === "feed" && aviso) await logAgenda(ep.id, AUTOMACAO, "collab recusado pela Meta", aviso);
     }
-    await updateEpisodio(ep.id, { ig_status: "publicado", ig_erro: null });
+    // Publicado com ig_erro = aviso (o post saiu, o convite de collab não).
+    await updateEpisodio(ep.id, { ig_status: "publicado", ig_erro: aviso });
   } catch (e) {
     if (e instanceof MetaError && e.tokenDead && conn) await revokeConnection(conn.id);
     await updateEpisodio(ep.id, { ig_status: "erro", ig_erro: msg(e) });
