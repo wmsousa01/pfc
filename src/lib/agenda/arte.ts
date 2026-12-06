@@ -299,7 +299,7 @@ export async function renderArtes(a: ArteInput): Promise<{ feed: Buffer; story: 
   }
   const logo = a.logo ? await prepareLogo(a.logo) : null;
   const plates = a.plates ?? { h: fallbackPlate(1280, 720, t), v: fallbackPlate(1080, 1920, t) };
-  const nomes = `COM ${a.convidados.map((c) => c.nome.trim()).join(" E ")}`.toUpperCase();
+  const nomes = a.convidados.length ? `COM ${a.convidados.map((c) => c.nome.trim()).join(" E ")}`.toUpperCase() : "";
   const handles = a.convidados.filter((c) => c.instagram).map((c) => `@${c.instagram}`).join("  ");
   const data = dataLabel(a.inicio, a.hoje);
 
@@ -349,8 +349,16 @@ export async function pessoasDaArte(ep: Episodio, convidados: Convidado[], mater
     const img = path ? await imagemDe(path) : null;
     if (img || comFrames) out.push({ nome: a.nome, papel: a.papel, host: true, img });
   }
+  // Foto de apresentador sem cadastro (quadro novo, antes do autocadastro): entra sem nome.
+  const avulsas = materiais.filter(
+    (m) => m.tipo === "apresentador" && m.usar_na_arte && !hosts.some((h) => h.id === m.apresentador_id),
+  );
+  for (const m of avulsas.slice(0, Math.max(0, 3 - out.length))) {
+    const img = await imagemDe(m.path);
+    if (img) out.push({ nome: `Apresentador ${out.length + 1}`, papel: "APRESENTADOR", host: true, img, semNome: true });
+  }
   // Quadro sem apresentador cadastrado (PFC Visita): quem conduz aparece nos frames.
-  if (!hosts.length && comFrames) out.push({ nome: "Apresentador", papel: "HOST", host: true, img: null, semNome: true });
+  if (!hosts.length && !out.length && comFrames) out.push({ nome: "Apresentador", papel: "HOST", host: true, img: null, semNome: true });
   const marcas: Convidado[] = [];
   for (const c of convidados.slice(0, 3)) {
     let img = await imagemConvidado(c, materiais);
@@ -427,7 +435,7 @@ export async function gerarArtes(ep: Episodio, convidados: Convidado[], h: Headl
     out = await renderArtes({
       quadro: ep.quadro,
       inicio: ep.inicio,
-      convidados: lista.length ? lista : pessoas.map((p) => ({ nome: p.nome, instagram: null })),
+      convidados: lista.length ? lista : pessoas.filter((p) => !p.semNome).map((p) => ({ nome: p.nome, instagram: null })),
       // O recorte precisa de foto de cada pessoa; quem só está nos frames, ou é clube/empresa, fica de fora.
       fotos: pessoas.map((p) => (p.marca ? null : p.img?.buf ?? null)),
       logo: logoRaw,

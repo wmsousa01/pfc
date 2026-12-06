@@ -152,6 +152,12 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
   const marcaTxt = marcas.map((m) => m.nome).join(" e ");
   // Com alguém do lugar nos frames, o logo vai junto dele; sem ninguém, ocupa o lugar do convidado.
   const marcaNoLugar = marcas.length > 0 && !c.pessoas.some((p) => !p.host && !p.marca);
+  // Estreia de quadro sem apresentador cadastrado: a arte é só o logo do quadro e os textos.
+  const semGente = c.pessoas.length === 0 && c.frames.length === 0;
+  // Só apresentadores, mais de um (estreia sem convidado): lado a lado, na ordem das imagens.
+  const soHosts = convidados.length === 0 && hosts.length > 1;
+  const rotulo = (p: PessoaCena) =>
+    p.semNome ? (p.host ? (hosts.length > 1 ? `o ${p.nome.toLowerCase()}` : "o apresentador") : "o convidado") : p.nome;
 
   const baseI = c.baseFrame ? add("FOTO BASE — frame real do episódio gravado: as pessoas reais, onde e como estão.", c.baseFrame) : null;
   const framesI = baseI ? [] : c.frames.slice(0, 3).map((fr) => add("FRAME DO EPISÓDIO GRAVADO — as pessoas reais e o lugar.", fr));
@@ -162,6 +168,12 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
   const descPessoas = c.pessoas.filter((p) => !baseI || p.marca).map((p) => {
     const lado = solo
       ? "à DIREITA, grande, da cintura ou do peito para cima"
+      : soHosts
+        ? hosts.indexOf(p) === 0
+          ? "à ESQUERDA"
+          : hosts.indexOf(p) === hosts.length - 1
+            ? "à DIREITA, no mesmo plano e na mesma escala de quem está à esquerda"
+            : "no CENTRO, no mesmo plano e na mesma escala dos outros"
       : p.host
         ? "à ESQUERDA"
         : f === "story"
@@ -174,7 +186,7 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
     if (!p.img) return `- ${p.nome} — ${p.papel}: sem foto própria; é ${p.host ? "o apresentador" : "o convidado (o dono ou responsável pelo lugar)"} que aparece nos frames do episódio (${nosFrames}). Recorte dele dos frames. Posicionar ${lado}.`;
     if (p.semNome) {
       const i = add(`FOTOGRAFIA ${p.host ? "do apresentador" : "do convidado"} (recorte do frame do episódio).`, p.img);
-      return `- IMAGEM ${i}: ${p.host ? "o apresentador" : `o convidado, responsável pelo ${marcaTxt || "lugar"}`}. Posicionar ${lado}.`;
+      return `- IMAGEM ${i}: ${p.host ? rotulo(p) : `o convidado, responsável pelo ${marcaTxt || "lugar"}`}. Posicionar ${lado}.`;
     }
     const i = add(`FOTOGRAFIA de ${p.nome} (${p.host ? "apresentador" : "convidado"}).`, p.img);
     return `- IMAGEM ${i}: ${p.nome} — ${p.papel}. Posicionar ${lado}.`;
@@ -209,9 +221,21 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
   const gente = c.pessoas.filter((p) => !p.marca);
   const faixas =
     gente.length === 2
-      ? `${gente[0].semNome ? "o apresentador" : gente[0].nome} ocupa só a metade ESQUERDA da arte e ${gente[1].semNome ? "o convidado" : gente[1].nome} só a metade DIREITA`
-      : `cada pessoa ocupa só a sua faixa vertical (1/${gente.length} da largura), da esquerda para a direita: ${gente.map((p) => (p.semNome ? (p.host ? "o apresentador" : "o convidado") : p.nome)).join(", ")}`;
-  const composicao = baseI
+      ? `${rotulo(gente[0])} ocupa só a metade ESQUERDA da arte e ${rotulo(gente[1])} só a metade DIREITA`
+      : `cada pessoa ocupa só a sua faixa vertical (1/${gente.length} da largura), da esquerda para a direita: ${gente.map(rotulo).join(", ")}`;
+  const semGenteComp =
+    f === "thumb"
+      ? `COMPOSIÇÃO 16:9 SEM PESSOAS
+- Logotipo oficial grande, à direita ou no centro-direita, como protagonista da arte, integrado ao cenário com luz e sombra.
+- Headline gigante à esquerda, tipografia pesada, condensada, ocupando quase toda a altura útil.
+- SEM nomes, SEM data, SEM horário, SEM tópicos nesta versão.`
+      : `COMPOSIÇÃO SEM PESSOAS
+- Logotipo oficial grande na metade de cima, como protagonista da arte, integrado ao cenário com luz e sombra.
+- Selo ${c.gravado ? "ESTREIA" : "AO VIVO"}, data, horário e "NO YOUTUBE" logo abaixo do logotipo, com destaque: quem vê entende em menos de 2 segundos o programa, o dia e o horário.
+- Headline gigante na metade de baixo, ocupando 55% a 90% da largura; tópicos e frase de apoio logo abaixo.`;
+  const composicao = semGente
+    ? semGenteComp
+    : baseI
     ? f === "thumb"
       ? `COMPOSIÇÃO 16:9 A PARTIR DA FOTO BASE
 - As pessoas exatamente como na foto base, ocupando os ~60% de cima. Pode aproximar ou recortar o frame, sem mover ninguém.
@@ -231,7 +255,7 @@ ${c.logo ? "- Logotipo oficial na região superior central, entre as pessoas.\n"
 - A pessoa domina o lado DIREITO; a headline e a chamada dominam o lado ESQUERDO.
 ${c.logo ? "- Logotipo oficial no canto superior esquerdo.\n" : ""}- "${hora.replace("ÀS ", "")}" e o dia com enorme destaque: a pessoa precisa entender em menos de 2 segundos o programa, o dia e o horário.`
         : `COMPOSIÇÃO
-- ${hosts.length ? "Apresentador à esquerda, convidado à direita" : "As pessoas lado a lado"}, enquadramento cinematográfico de meio corpo, rostos grandes na metade de cima.${marcaNoLugar ? ` O convidado é o logotipo de ${marcaTxt}, grande, sem nenhuma pessoa desse lado.` : ""}
+- ${hosts.length && convidados.length ? "Apresentador à esquerda, convidado à direita" : soHosts ? "Os apresentadores lado a lado" : "As pessoas lado a lado"}, enquadramento cinematográfico de meio corpo, rostos grandes na metade de cima.${marcaNoLugar ? ` O convidado é o logotipo de ${marcaTxt}, grande, sem nenhuma pessoa desse lado.` : ""}
 ${c.logo ? "- Logotipo oficial no topo, centralizado.\n" : ""}- Selo ${c.gravado ? "ESTREIA" : "AO VIVO"}, data, horário e "NO YOUTUBE" na região central, entre as pessoas, sem cobrir rostos.
 - Identificação de cada pessoa ao lado dela, discreta, sem disputar com a headline.
 - Headline gigante na metade de baixo, ocupando 55% a 90% da largura, sem cobrir rostos; tópicos logo abaixo.${
@@ -249,7 +273,9 @@ ${FORMATO[f].texto}
 A arte ocupa a tela inteira, de borda a borda: sem faixas vazias, molduras ou barras.
 
 ${
-  baseI
+  semGente
+    ? `PESSOAS — NENHUMA. A arte não tem pessoa alguma: nada de rosto, corpo, mão, silhueta ou sombra de gente, nem ao fundo. Não invente apresentador nem convidado.`
+    : baseI
     ? `PESSOAS — as ${n} pessoas da FOTO BASE (IMAGEM ${baseI}), e só elas: ${n === 2 ? "à esquerda o apresentador, à direita o convidado" : "como estão na foto"}.
 É uma EDIÇÃO da foto base, não uma cena nova. Cada pessoa fica EXATAMENTE como na foto: mesma posição entre elas, pose, ângulo da cabeça, direção do olhar, expressão, mãos e roupas. Não reposicionar, não virar ninguém para a câmera, não redesenhar rostos. Ignore quem aparece ao fundo da foto, desfocado ou cortado pela borda.
 ${descPessoas.length ? `${descPessoas.join("\n")}\n` : ""}`
@@ -258,27 +284,27 @@ ${descPessoas.join("\n")}`
 }
 ${nosFrames ? `
 FRAMES DO EPISÓDIO (${nosFrames}): imagens reais do episódio gravado. O cenário parte do lugar real que eles mostram (fachada, salão, produtos), com o tratamento cinematográfico abaixo. As pessoas dos frames são as mesmas das fotografias: os rostos vêm das fotografias, sem misturar nem inventar.
-` : ""}${PRESERVAR}
+` : ""}${semGente ? "" : PRESERVAR}
 ${logoI ? `\nLOGOTIPO: IMAGEM ${logoI}. Preservar símbolo, tipografia, cores e proporções; não redesenhar nem criar outra versão. Só integrar com luz e sombra suaves.` : "\nNão há logotipo enviado: não desenhe nenhum símbolo ou logo."}
 ${refsI.length ? `\nREFERÊNCIAS DO EPISÓDIO (use como elementos do cenário, sem copiar textos delas):\n${refsI.join("\n")}` : ""}
 
 IDENTIDADE VISUAL
 ${ESTILO[c.quadro.id]}
-Color grading cinematográfico no cenário: pretos densos, sombras navy, profundidade de campo. Nas pessoas, só um leve recorte de luz âmbar no contorno; pele com a textura e o tom da fotografia.
+Color grading cinematográfico no cenário: pretos densos, sombras navy, profundidade de campo.${semGente ? "" : " Nas pessoas, só um leve recorte de luz âmbar no contorno; pele com a textura e o tom da fotografia."}
 
 CENÁRIO
-${baseI ? "O lugar real da foto base, reconhecível, com o tratamento acima: escurecer, desfocar o fundo e aplicar a luz do quadro. Elementos do tema só nas áreas estendidas.\n" : ""}${c.cena ? `${c.cena}\n` : ""}Elementos do tema no segundo plano, desfocados, sem competir com rostos e headline. Telas e documentos só com grafismos abstratos, sem texto legível.
+${baseI ? "O lugar real da foto base, reconhecível, com o tratamento acima: escurecer, desfocar o fundo e aplicar a luz do quadro. Elementos do tema só nas áreas estendidas.\n" : ""}${c.cena ? `${c.cena}\n` : ""}Elementos do tema no segundo plano, desfocados, sem competir com ${semGente ? "o logotipo" : "rostos"} e headline. Telas e documentos só com grafismos abstratos, sem texto legível.
 
 ${composicao}
 
 TEXTOS OBRIGATÓRIOS — escrever exatamente assim, em maiúsculas, e nada além disso:
 ${textos.map((t) => `- ${t}`).join("\n")}
-Headline: tipografia sans-serif condensada extrabold, acabamento metálico; ${c.quadro.id === "lado-a-lado-b" ? "primeira linha branco quente, linha de destaque laranja intenso" : c.quadro.id === "pfc-news" ? "branco com destaque amarelo/laranja" : "primeira linha branco metálico, linha de destaque dourado/âmbar"}, sombra profunda e leve profundidade 3D. Headline completa: ${headline}.
+Headline: tipografia sans-serif condensada extrabold, acabamento metálico; ${c.quadro.id === "lado-a-lado-b" ? "primeira linha branco quente, linha de destaque laranja intenso" : c.quadro.id === "pfc-news" ? "branco com destaque amarelo/laranja" : c.quadro.id === "pfc-papo-fit" ? "primeira linha branca, linha de destaque amarelo #FFCC00, em itálico, sem acabamento metálico" : "primeira linha branco metálico, linha de destaque dourado/âmbar"}, sombra profunda e leve profundidade 3D. Headline completa: ${headline}.
 
 ${PROIBIDO}
 
 REVISÃO ANTES DE ENTREGAR
-${f === "thumb" ? "" : `✓ "${dia}" e "${hora}" exatamente assim — não troque o dia da semana nem a data.\n`}✓ ${n} ${n === 1 ? "pessoa" : "pessoas"}${baseI ? ", na mesma pose e posição da foto base" : ""}, os rostos idênticos às fotografias: quem conhece a pessoa a reconhece na hora, sem cara de IA.
+${f === "thumb" ? "" : `✓ "${dia}" e "${hora}" exatamente assim — não troque o dia da semana nem a data.\n`}${semGente ? "✓ Nenhuma pessoa na arte; o logotipo do quadro fiel à imagem enviada." : `✓ ${n} ${n === 1 ? "pessoa" : "pessoas"}${baseI ? ", na mesma pose e posição da foto base" : ""}, os rostos idênticos às fotografias: quem conhece a pessoa a reconhece na hora, sem cara de IA.`}
 ✓ Ortografia perfeita.`;
 
   return { prompt, refs };
@@ -301,8 +327,14 @@ export async function jpegFinal(img: Buffer, w: number, h: number): Promise<Buff
  * vazias em cima e embaixo.
  */
 export async function gerarCenas(c: CenaInput): Promise<{ feed: Buffer; story: Buffer; thumb: Buffer }> {
-  if (!c.pessoas.some((p) => p.img && !p.marca) && c.frames.length === 0) {
+  // Sem ninguém, a arte sai só com o logo do quadro (estreia antes de ter apresentador).
+  // Com alguém sem foto, não: o modelo inventaria o rosto dele.
+  const semGente = c.pessoas.length === 0 && c.frames.length === 0;
+  if (!semGente && !c.pessoas.some((p) => p.img && !p.marca) && c.frames.length === 0) {
     throw new Error("Sem foto de ninguém: suba a foto do apresentador ou do convidado, ou tire frames do vídeo.");
+  }
+  if (semGente && !c.logo) {
+    throw new Error("Sem foto de ninguém nem logo do quadro: suba o logo em Produção → Config ou a foto de alguém.");
   }
   // Gente que só existe no vídeo: a arte parte do frame marcado, com as pessoas onde estão.
   if (c.frames.length && c.pessoas.some((p) => !p.img && !p.marca)) c = { ...c, baseFrame: c.frames[0] };
