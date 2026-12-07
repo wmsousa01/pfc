@@ -32,6 +32,8 @@ export type PessoaCena = {
   semNome?: boolean;
   /** Material de logo que virou a imagem da marca: não vai de novo como referência. */
   logoMaterialId?: string;
+  /** `img` é o recorte da pessoa num frame marcado do episódio (pessoasDosFrames). */
+  doFrame?: boolean;
 };
 // `semNome`: pessoa que só existe nos frames (PFC Visita sem apresentador
 // cadastrado, ou o dono do lugar quando o convidado é a marca). Entra
@@ -61,6 +63,11 @@ export type CenaInput = {
    * pessoas mudavam de pose e o modelo redesenhava os rostos.
    */
   baseFrame?: Img;
+  /**
+   * A foto base é uma montagem (story com as pessoas recortadas dos frames,
+   * lado a lado), não um frame do lugar: o cenário é todo do quadro.
+   */
+  montagem?: boolean;
 };
 
 /** Identidade de cada quadro nas artes da equipe. */
@@ -153,7 +160,14 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
   // Com alguém do lugar nos frames, o logo vai junto dele; sem ninguém, ocupa o lugar do convidado.
   const marcaNoLugar = marcas.length > 0 && !c.pessoas.some((p) => !p.host && !p.marca);
 
-  const baseI = c.baseFrame ? add("FOTO BASE — frame real do episódio gravado: as pessoas reais, onde e como estão.", c.baseFrame) : null;
+  const baseI = c.baseFrame
+    ? add(
+        c.montagem
+          ? "FOTO BASE — montagem com as pessoas reais recortadas do vídeo do episódio, já na posição final."
+          : "FOTO BASE — frame real do episódio gravado: as pessoas reais, onde e como estão.",
+        c.baseFrame
+      )
+    : null;
   const framesI = baseI ? [] : c.frames.slice(0, 3).map((fr) => add("FRAME DO EPISÓDIO GRAVADO — as pessoas reais e o lugar.", fr));
   const nosFrames = framesI.length ? `IMAGEM ${framesI.join(", ")}` : null;
 
@@ -176,6 +190,10 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
       const i = add(`FOTOGRAFIA ${p.host ? "do apresentador" : "do convidado"} (recorte do frame do episódio).`, p.img);
       return `- IMAGEM ${i}: ${p.host ? "o apresentador" : `o convidado, responsável pelo ${marcaTxt || "lugar"}`}. Posicionar ${lado}.`;
     }
+    if (p.doFrame) {
+      const i = add(`FOTOGRAFIA de ${p.nome} (${p.host ? "apresentador" : "convidado"}) — recorte de um frame real do episódio.`, p.img);
+      return `- IMAGEM ${i}: ${p.nome} — ${p.papel}. Recorte do vídeo do episódio: manter a pessoa como está no frame — rosto, ângulo da cabeça, direção do olhar, expressão e roupa. Ignorar microfone, mesa e qualquer outra pessoa cortada na borda do recorte. Posicionar ${lado}.`;
+    }
     const i = add(`FOTOGRAFIA de ${p.nome} (${p.host ? "apresentador" : "convidado"}).`, p.img);
     return `- IMAGEM ${i}: ${p.nome} — ${p.papel}. Posicionar ${lado}.`;
   });
@@ -186,6 +204,13 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
   const h = c.headline;
   const headline = [h.l1, h.l2, h.l3].filter(Boolean).join(" / ");
 
+  // Na foto base, cada pessoa é apontada pela posição, da esquerda para a direita.
+  const genteBase = c.pessoas.filter((p) => !p.marca);
+  const posicao = (p: PessoaCena) => {
+    const i = genteBase.indexOf(p);
+    if (genteBase.length > 2) return `${i + 1}ª da esquerda para a direita`;
+    return p.host ? "da esquerda" : "da direita";
+  };
   const textos: string[] = [];
   if (f === "thumb") {
     textos.push(`HEADLINE em ${h.l3 ? "três" : "duas"} linhas: ${[h.l1, h.l2, h.l3].filter(Boolean).map((l) => `"${l}"`).join(" / ")}`);
@@ -198,7 +223,7 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
     if (!solo || convidados.length)
       for (const p of c.pessoas.filter((x) => !x.semNome))
         textos.push(
-          `IDENTIFICAÇÃO${p.marca ? ` (${baseI ? "junto do convidado, à direita na foto base" : "embaixo do logotipo"}, não de uma pessoa)` : baseI ? ` (junto da pessoa ${p.host ? "da esquerda" : "da direita"} na foto base)` : ""}: "${p.nome.toUpperCase()}" e, menor, "${p.papel.toUpperCase()}"`
+          `IDENTIFICAÇÃO${p.marca ? ` (${baseI ? "junto do convidado, à direita na foto base" : "embaixo do logotipo"}, não de uma pessoa)` : baseI ? ` (junto da pessoa ${posicao(p)} na foto base)` : ""}: "${p.nome.toUpperCase()}" e, menor, "${p.papel.toUpperCase()}"`
         );
     if (c.topicos) textos.push(`TÓPICOS (linha abaixo da headline): "${c.topicos.toUpperCase()}"`);
     if (c.sub) textos.push(`FRASE DE APOIO (menor, abaixo dos tópicos): "${c.sub.toUpperCase()}"`);
@@ -218,7 +243,11 @@ function montar(c: CenaInput, f: FormatoCena): { prompt: string; refs: ImagemRef
 ${c.logo ? "- Logotipo oficial no alto, entre as cabeças ou no canto, sem cobrir rostos.\n" : ""}- Região inferior (~40%): a headline gigante sobre a parte de baixo da foto (mesa, balcão), tipografia pesada, condensada e tridimensional, ocupando quase toda a largura útil.
 - SEM nomes, SEM data, SEM horário, SEM tópicos nesta versão.`
       : `COMPOSIÇÃO A PARTIR DA FOTO BASE
-- As pessoas da foto base numa faixa no meio da arte, inteiras, lado a lado como estão na foto. Para preencher o formato vertical, estenda o próprio lugar da foto para cima e para baixo, sem emenda, em vez de mover as pessoas.
+- ${
+          c.montagem
+            ? "As pessoas ficam exatamente onde estão na foto base, cada uma no seu painel, sem mudar tamanho nem posição. Troque o fundo escuro vazio em volta dos painéis pelo cenário do quadro, sem emenda, e integre os painéis à arte com luz e molduras finas."
+            : "As pessoas da foto base numa faixa no meio da arte, inteiras, lado a lado como estão na foto. Para preencher o formato vertical, estenda o próprio lugar da foto para cima e para baixo, sem emenda, em vez de mover as pessoas."
+        }
 ${c.logo ? "- Logotipo oficial no topo, centralizado.\n" : ""}- Acima das pessoas: selo ${c.gravado ? "ESTREIA" : "AO VIVO"}, data, horário e "NO YOUTUBE". Abaixo: headline gigante, tópicos e frase de apoio. Nada cobre os rostos.
 - Identificação discreta junto de cada pessoa.`
     : f === "thumb"
@@ -237,7 +266,8 @@ ${c.logo ? "- Logotipo oficial no topo, centralizado.\n" : ""}- Selo ${c.gravado
 - Headline gigante na metade de baixo, ocupando 55% a 90% da largura, sem cobrir rostos; tópicos logo abaixo.${
             f === "story" && n >= 2
               ? `
-- PESSOAS SEPARADAS, LADO A LADO, NENHUMA NA FRENTE DA OUTRA: ${faixas}, com uma faixa estreita do cenário visível entre os corpos, de cima a baixo. Nenhuma parte de uma pessoa (ombro, braço, cabeça, objeto na mão) entra na faixa da outra nem passa na frente dela. Todas no mesmo plano, na mesma escala e com os olhos na mesma altura, de meio corpo (da cintura para cima), de frente para a câmera, com a cabeça inteira dentro da arte e folga até as bordas: nenhum rosto cortado.`
+- PESSOAS SEPARADAS, LADO A LADO, NENHUMA NA FRENTE DA OUTRA: ${faixas}, com uma faixa estreita do cenário visível entre os corpos, de cima a baixo. Nenhuma parte de uma pessoa (ombro, braço, cabeça, objeto na mão) entra na faixa da outra nem passa na frente dela. Todas no mesmo plano, na mesma escala e com os olhos na mesma altura, de meio corpo (da cintura para cima), com a cabeça inteira dentro da arte e folga até as bordas: nenhum rosto cortado.
+- Cada pessoa com o MESMO ângulo de cabeça, direção do olhar, expressão e pose de braços da fotografia dela: quem está de perfil ou olhando para o lado continua assim. Não virar ninguém para a câmera, não cruzar braços, não criar pose nova — trocar a pose obriga a redesenhar o rosto, e o rosto precisa ser o da foto.`
               : ""
           }`;
 
@@ -250,11 +280,16 @@ A arte ocupa a tela inteira, de borda a borda: sem faixas vazias, molduras ou ba
 
 ${
   baseI
-    ? `PESSOAS — as ${n} pessoas da FOTO BASE (IMAGEM ${baseI}), e só elas: ${n === 2 ? "à esquerda o apresentador, à direita o convidado" : "como estão na foto"}.
+    ? `PESSOAS — as ${n} pessoas da FOTO BASE (IMAGEM ${baseI}), e só elas: ${c.montagem ? `da esquerda para a direita, ${genteBase.map((p) => p.nome).join(", ")}` : n === 2 ? "à esquerda o apresentador, à direita o convidado" : "como estão na foto"}.
 É uma EDIÇÃO da foto base, não uma cena nova. Cada pessoa fica EXATAMENTE como na foto: mesma posição entre elas, pose, ângulo da cabeça, direção do olhar, expressão, mãos e roupas. Não reposicionar, não virar ninguém para a câmera, não redesenhar rostos. Ignore quem aparece ao fundo da foto, desfocado ou cortado pela borda.
 ${descPessoas.length ? `${descPessoas.join("\n")}\n` : ""}`
     : `PESSOAS — exatamente ${n} ${n === 1 ? "pessoa" : "pessoas"} na arte, nem mais nem menos:
-${descPessoas.join("\n")}`
+${descPessoas.join("\n")}${
+        c.pessoas.some((p) => p.doFrame)
+          ? `
+As pessoas vêm de frames reais do vídeo, escolhidos pela equipe: cada uma fica com o MESMO ângulo de cabeça, direção do olhar, expressão e pose do recorte dela. Quem está de perfil ou olhando para o lado continua assim. Não virar ninguém para a câmera, não trocar a expressão, não cruzar braços — pose nova obriga a redesenhar o rosto.`
+          : ""
+      }`
 }
 ${nosFrames ? `
 FRAMES DO EPISÓDIO (${nosFrames}): imagens reais do episódio gravado. O cenário parte do lugar real que eles mostram (fachada, salão, produtos), com o tratamento cinematográfico abaixo. As pessoas dos frames são as mesmas das fotografias: os rostos vêm das fotografias, sem misturar nem inventar.
@@ -267,7 +302,7 @@ ${ESTILO[c.quadro.id]}
 Color grading cinematográfico no cenário: pretos densos, sombras navy, profundidade de campo. Nas pessoas, só um leve recorte de luz âmbar no contorno; pele com a textura e o tom da fotografia.
 
 CENÁRIO
-${baseI ? "O lugar real da foto base, reconhecível, com o tratamento acima: escurecer, desfocar o fundo e aplicar a luz do quadro. Elementos do tema só nas áreas estendidas.\n" : ""}${c.cena ? `${c.cena}\n` : ""}Elementos do tema no segundo plano, desfocados, sem competir com rostos e headline. Telas e documentos só com grafismos abstratos, sem texto legível.
+${baseI && !c.montagem ? "O lugar real da foto base, reconhecível, com o tratamento acima: escurecer, desfocar o fundo e aplicar a luz do quadro. Elementos do tema só nas áreas estendidas.\n" : ""}${c.cena ? `${c.cena}\n` : ""}Elementos do tema no segundo plano, desfocados, sem competir com rostos e headline. Telas e documentos só com grafismos abstratos, sem texto legível.
 
 ${composicao}
 
@@ -295,6 +330,27 @@ export async function jpegFinal(img: Buffer, w: number, h: number): Promise<Buff
 }
 
 /**
+ * Base 9:16 do story: as pessoas lado a lado, um painel cada, na faixa do meio
+ * (acima ficam o selo e a data; abaixo, a headline). O resto fica escuro para
+ * a IA pôr o cenário.
+ */
+async function montagemStory(fotos: Buffer[]): Promise<Buffer> {
+  const W = 1080;
+  const H = 1920;
+  const top = 560;
+  const alto = 700;
+  const gap = 14;
+  const larg = Math.floor((W - gap * (fotos.length - 1)) / fotos.length);
+  const paineis = await Promise.all(
+    fotos.map((f) => sharp(f).resize(larg, alto, { fit: "cover", position: "north" }).jpeg({ quality: 95 }).toBuffer())
+  );
+  return sharp({ create: { width: W, height: H, channels: 3, background: "#0b0b0b" } })
+    .composite(paineis.map((input, i) => ({ input, left: i * (larg + gap), top })))
+    .jpeg({ quality: 95 })
+    .toBuffer();
+}
+
+/**
  * Os três formatos, todos direto das fotos e em paralelo. Recompor a partir
  * do feed gerado (como a thumb fazia) copiava rostos que a IA já tinha
  * alterado e alterava de novo; no story, ainda encaixava o 4:5 com faixas
@@ -306,8 +362,14 @@ export async function gerarCenas(c: CenaInput): Promise<{ feed: Buffer; story: B
   }
   // Gente que só existe no vídeo: a arte parte do frame marcado, com as pessoas onde estão.
   if (c.frames.length && c.pessoas.some((p) => !p.img && !p.marca)) c = { ...c, baseFrame: c.frames[0] };
+  // Story com as pessoas recortadas dos frames: no 9:16 o modelo refazia todo mundo de
+  // frente, com rosto novo (Papo Fit, 07/12). Montadas por código lado a lado, a IA só
+  // edita em volta, como no frame base do PFC Visita.
+  const gente = c.pessoas.filter((p) => !p.marca);
+  const baseStory =
+    !c.baseFrame && gente.length >= 2 && gente.every((p) => p.doFrame && p.img) ? await montagemStory(gente.map((p) => p.img!.buf)) : null;
   const um = async (f: FormatoCena) => {
-    const { prompt, refs } = montar(c, f);
+    const { prompt, refs } = montar(f === "story" && baseStory ? { ...c, baseFrame: { buf: baseStory, mime: "image/jpeg" }, montagem: true } : c, f);
     const img = await renderWithRefs(prompt, refs, FORMATO[f].aspect);
     return jpegFinal(img, FORMATO[f].w, FORMATO[f].h);
   };
