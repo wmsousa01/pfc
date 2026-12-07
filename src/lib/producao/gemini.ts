@@ -177,6 +177,63 @@ Liste as pessoas em primeiro plano da IMAGEM 1 (ignore quem está ao fundo, desf
   return (parsed.pessoas ?? []).filter((p) => Array.isArray(p.box) && p.box.length === 4 && p.box[2] > p.box[0] && p.box[3] > p.box[1]);
 }
 
+export type PessoaLocalizada = { frame: number; box: [number, number, number, number] } | null;
+
+/**
+ * Em qual dos frames cada pessoa aparece melhor, e onde (caixa 0–1000 do topo
+ * da cabeça à cintura), comparando com a foto de cada uma. Gravação com várias
+ * câmeras tem uma pessoa por frame; por isso a busca é em todos. `null` para
+ * quem não está em nenhum frame.
+ */
+export async function localizarPessoas(frames: Buffer[], fotos: { nome: string; foto: Buffer; mime: string }[]): Promise<PessoaLocalizada[]> {
+  if (!frames.length || !fotos.length) return fotos.map(() => null);
+  // Cada imagem vai logo depois do rótulo dela: só numeradas, o modelo trocava
+  // duas pessoas parecidas (mesma camiseta, mesmo estúdio).
+  const parts: unknown[] = [
+    {
+      text: `Vêm ${fotos.length} FOTOS DE REFERÊNCIA, uma por pessoa, e depois ${frames.length} FRAMES de um episódio de podcast gravado.
+Para cada pessoa: primeiro descreva o que a identifica na foto dela (cabelo, barba, formato do rosto, tom de pele, tatuagens). Depois ache nos frames a pessoa com essas mesmas características — a roupa pode ser igual à de outra pessoa, então não use a roupa — e escolha o frame em que ela aparece melhor: rosto nítido, mais de frente, sem nada cobrindo. Devolva o índice do frame e a caixa dela nesse frame, do topo do cabelo até a cintura, ombro a ombro, em coordenadas 0–1000 [ymin, xmin, ymax, xmax].
+Se a pessoa não aparece em nenhum frame, frame = -1. Duas pessoas nunca ficam com a mesma caixa.`,
+    },
+    ...fotos.flatMap((f, i) => [{ text: `FOTO DE REFERÊNCIA — PESSOA ${i}: ${f.nome}` }, { inlineData: { mimeType: f.mime, data: f.foto.toString("base64") } }]),
+    ...frames.flatMap((f, i) => [{ text: `FRAME ${i}` }, { inlineData: { mimeType: "image/jpeg", data: f.toString("base64") } }]),
+  ];
+  const json = await generate(TEXT_MODEL, {
+    contents: [{ parts }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          pessoas: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                pessoa: { type: "INTEGER" },
+                tracos: { type: "STRING" },
+                frame: { type: "INTEGER" },
+                box: { type: "ARRAY", items: { type: "INTEGER" } },
+              },
+              required: ["pessoa", "tracos", "frame", "box"],
+              propertyOrdering: ["pessoa", "tracos", "frame", "box"],
+            },
+          },
+        },
+        required: ["pessoas"],
+      },
+    },
+  });
+  const parsed = JSON.parse(json.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}") as { pessoas?: { pessoa: number; frame: number; box: number[] }[] };
+  return fotos.map((_, i) => {
+    const p = parsed.pessoas?.find((x) => x.pessoa === i);
+    if (!p || p.frame < 0 || p.frame >= frames.length) return null;
+    const b = p.box;
+    if (!Array.isArray(b) || b.length !== 4 || b[2] <= b[0] || b[3] <= b[1]) return null;
+    return { frame: p.frame, box: [b[0], b[1], b[2], b[3]] };
+  });
+}
+
 /**
  * Cabeças das pessoas em primeiro plano (caixas 0–1000, ymin, xmin, ymax,
  * xmax), do topo do cabelo ao queixo, para o recorte não cortar ninguém.
