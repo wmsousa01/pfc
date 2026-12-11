@@ -6,9 +6,9 @@ import { whatsapp } from "@/lib/config";
 import { WhatsAppIcon, ArrowRight } from "@/components/icons";
 
 export const metadata: Metadata = {
-  title: "Cortes para redes sociais em Mogi Guaçu | Fora da Caixa",
+  title: "Grave seu podcast e seus cortes em Mogi Guaçu | Fora da Caixa",
   description:
-    "Serviço avulso de produção de cortes verticais para Reels, Shorts e TikTok. Você grava no estúdio ou envia seu material e recebe os vídeos prontos para postar nos seus canais. Sem mensalidade.",
+    "Pacotes de 4 episódios gravados no estúdio do Fora da Caixa, com o episódio pronto para o YouTube e cortes verticais para Reels, Shorts e TikTok. Ou envie seu material e receba os cortes. Sem mensalidade.",
 };
 
 /**
@@ -30,6 +30,20 @@ export const metadata: Metadata = {
  * marketplace opera a R$ 20–50/corte e agência a R$ 100–150/corte. Ficamos na
  * faixa de agência de propósito — quem liga para um estúdio não está buscando o
  * mais barato, está buscando não ter que resolver sozinho. Margem alvo ≥55%.
+ *
+ * Porta B refeita em 11/12/2026: o foco passou a ser produção para o cliente se
+ * posicionar, vendida em pacotes de 4 episódios (os "Do Zero" de R$ 1.390 e
+ * R$ 2.290 saíram). Custo por episódio de 1 h de gravação (1h30 de estúdio):
+ *   operador 1,5 h × R$ 50 = 75 · estúdio (R$ 1.200/mês rateado) 1,5 h × R$ 30 = 45
+ *   cortes pelo Contenta: 1 h de vídeo = 6 créditos ≈ R$ 6, mais revisão humana
+ *   ≈ R$ 10 por corte · capa ≈ R$ 10 · o vídeo longo sai com a troca de câmera
+ *   feita ao vivo no OBS, sem custo de edição.
+ *   Adicional de edição completa do longo ≈ R$ 150 de editor (3 h × R$ 50,
+ *   estimativa: ainda não há custo real de editor).
+ *   Imposto + taxas ≈ 12% do preço.
+ * Margens: avulso R$ 890 → 66% · Presença R$ 2.490 → 56% · Autoridade
+ * R$ 3.490 → 46% (o adicional de edição puxa para baixo; com custo real de
+ * editor, rever) · adicional de edição R$ 290 → 36%.
  */
 
 /** Porta A — o cliente já tem material gravado e só precisa da edição. */
@@ -58,34 +72,55 @@ const pacotesEdicao = [
   },
 ];
 
-/** Porta B — o cliente não tem nada gravado. É a venda maior. */
+/**
+ * Porta B — o cliente não tem nada gravado. É a venda maior: pacote de 4
+ * episódios, porque posicionamento vem de frequência, não de um vídeo só.
+ * O avulso existe para testar e para ancorar o preço dos pacotes.
+ */
 const pacotesEstudio = [
   {
-    nome: "Do Zero",
-    preco: "R$ 1.390",
+    nome: "Episódio avulso",
+    preco: "R$ 890",
+    sub: "1 episódio, para testar",
     itens: [
-      "1 hora de gravação no estúdio",
-      "8 cortes verticais prontos para postar",
-      "1 vídeo longo editado (16:9)",
-      "Operador de câmera e áudio durante a gravação",
+      "1 hora de gravação no estúdio, até 4 pessoas",
+      "3 câmeras, microfones individuais e operador",
+      "Episódio longo (16:9) com troca de câmera, pronto para o YouTube",
+      "6 cortes verticais legendados",
+      "Capa (thumbnail) do episódio",
+    ],
+  },
+  {
+    nome: "Pacote Presença",
+    preco: "R$ 2.490",
+    sub: "4 episódios · R$ 622 cada",
+    itens: [
+      "4 gravações de 1 hora no estúdio, até 4 pessoas",
+      "3 câmeras, microfones individuais e operador",
+      "4 episódios longos (16:9) com troca de câmera",
+      "24 cortes verticais legendados (6 por episódio)",
+      "Capa de cada episódio",
+      "Gravações em até 60 dias, no ritmo que você escolher",
     ],
     destaque: true,
   },
   {
-    nome: "Do Zero Plus",
-    preco: "R$ 2.290",
+    nome: "Pacote Autoridade",
+    preco: "R$ 3.490",
+    sub: "4 episódios · R$ 872 cada",
     itens: [
-      "2 horas de gravação no estúdio",
-      "14 cortes verticais prontos para postar",
-      "2 vídeos longos editados (16:9)",
-      "Operador de câmera e áudio durante a gravação",
+      "Tudo do Pacote Presença",
+      "Edição completa dos 4 episódios: abertura, nomes na tela, pausas fora e áudio tratado",
+      "32 cortes verticais legendados (8 por episódio)",
+      "Gravações em até 60 dias, no ritmo que você escolher",
     ],
   },
 ];
 
 const adicionais = [
+  { item: "Edição completa de um episódio longo", preco: "R$ 290" },
   { item: "Corte extra dentro do mesmo job", preco: "R$ 120" },
-  { item: "Hora extra de estúdio", preco: "R$ 390" },
+  { item: "Hora extra de estúdio", preco: "R$ 290" },
   { item: "Versão 1:1 ou 16:9 de um corte já entregue", preco: "R$ 40" },
   { item: "Pauta e roteiro da gravação", preco: "R$ 290" },
   { item: "Capa (thumbnail) do vídeo longo", preco: "R$ 60" },
@@ -129,7 +164,7 @@ const passos = [
   {
     n: "2",
     t: "Metade para entrar na fila",
-    d: "50% na aprovação da proposta e 50% na entrega. Abaixo de R$ 500, valor integral antecipado.",
+    d: "50% na aprovação da proposta e 50% na entrega (no pacote de 4 episódios, na 2ª gravação). Abaixo de R$ 500, valor integral antecipado.",
   },
   {
     n: "3",
@@ -158,7 +193,7 @@ const regras = [
   },
   {
     t: "Pagamento",
-    d: "50% para entrar na fila, 50% na entrega. Jobs abaixo de R$ 500 são integralmente antecipados. Proposta válida por 15 dias.",
+    d: "50% para entrar na fila, 50% na entrega. No pacote de 4 episódios, a segunda metade vence na 2ª gravação. Jobs abaixo de R$ 500 são integralmente antecipados. Pix ou cartão em até 3x sem juros pelo link do Mercado Pago. Proposta válida por 15 dias.",
   },
   {
     t: "Direitos",
@@ -166,7 +201,7 @@ const regras = [
   },
   {
     t: "Sem amarra",
-    d: "Sem contrato de fidelidade, sem renovação automática, sem mensalidade. Acabou o job, acabou o compromisso.",
+    d: "Sem contrato de fidelidade, sem renovação automática, sem mensalidade. O pacote de 4 episódios vale por 60 dias; acabou o pacote, acabou o compromisso.",
   },
 ];
 
@@ -198,8 +233,8 @@ const faq = [
     a: "Existe mesmo esse mercado, e ele entrega um arquivo cortado. O que muda aqui é quem escolhe o trecho: a maior parte do trabalho não é editar, é assistir uma hora de vídeo e achar os seis momentos que merecem virar peça. É isso que decide se o corte funciona.",
   },
   {
-    q: "Preciso fechar quantos por mês?",
-    a: "Nenhum. Este é um serviço avulso. Se depois do primeiro pacote você quiser manter frequência, a gente conversa sobre isso olhando o que aconteceu com os primeiros vídeos — não antes.",
+    q: "Por que pacote de 4 episódios?",
+    a: "Porque ninguém vira referência no assunto com um vídeo só. Quatro episódios dão um mês de conteúdo toda semana e cortes para postar quase todo dia, e é aí que as pessoas começam a lembrar de você. Quer testar antes? Grave o episódio avulso. Ao fim do pacote, a gente olha junto o que funcionou antes de falar em continuar.",
   },
 ];
 
@@ -225,9 +260,10 @@ export default function CortesPage() {
             </span>
           </h1>
           <p className="text-lg text-white/65 leading-relaxed max-w-xl">
-            Grave no nosso estúdio em Mogi Guaçu — ou mande o vídeo que você já
-            tem — e receba os cortes prontos para postar no seu Instagram, TikTok
-            e YouTube. Preço fechado por job. Sem contrato, sem fidelidade.
+            Grave 4 episódios do seu podcast no nosso estúdio em Mogi Guaçu e
+            saia com os episódios prontos para o YouTube e os cortes para o seu
+            Instagram e TikTok. Já tem vídeo gravado? Mande que a gente corta.
+            Preço fechado. Sem contrato, sem fidelidade.
           </p>
           <div className="flex flex-col sm:flex-row items-center gap-3">
             <a
@@ -343,7 +379,7 @@ export default function CortesPage() {
               <div className="h-px flex-1 bg-[#222]" />
             </div>
 
-            <div className="grid md:grid-cols-2 gap-5">
+            <div className="grid md:grid-cols-3 gap-5">
               {pacotesEstudio.map((p) => (
                 <div
                   key={p.nome}
@@ -355,7 +391,7 @@ export default function CortesPage() {
                 >
                   {p.destaque && (
                     <span className="self-start bg-gold-500 text-black text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md mb-4">
-                      Mais pedido
+                      Recomendado
                     </span>
                   )}
                   <div className="text-white font-black text-2xl">{p.nome}</div>
@@ -363,7 +399,10 @@ export default function CortesPage() {
                     <span className="text-gradient-gold font-black text-4xl">
                       {p.preco}
                     </span>
-                    <span className="text-white/35 text-sm">à vista</span>
+                  </div>
+                  <div className="text-white/40 text-sm mt-1">{p.sub}</div>
+                  <div className="text-white/30 text-xs mt-0.5">
+                    Pix ou cartão em até 3x sem juros
                   </div>
                   <ul className="mt-6 flex flex-col gap-3 flex-1">
                     {p.itens.map((i) => (
@@ -377,7 +416,7 @@ export default function CortesPage() {
                   </ul>
                   <a
                     href={whatsapp(
-                      `Quero contratar o pacote ${p.nome} (${p.preco}) de cortes`
+                      `Quero gravar no estúdio: ${p.nome} (${p.preco})`
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -388,7 +427,7 @@ export default function CortesPage() {
                     }`}
                   >
                     <WhatsAppIcon className="w-4 h-4" />
-                    Quero o {p.nome}
+                    Quero este
                   </a>
                 </div>
               ))}
