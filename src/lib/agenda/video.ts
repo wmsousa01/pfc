@@ -400,14 +400,28 @@ export async function atualizarVideo(epId: string, actor: string): Promise<void>
   if (!ep?.yt_video_id) throw new Error("O vídeo ainda não terminou de subir.");
   const m = metaDe(ep);
   await updateVideoSnippet(ep.yt_video_id, m.title, m.description);
-  if (m.publishAt.getTime() > Date.now()) await publishVideo(ep.yt_video_id, m.publishAt);
   await aplicarThumb(ep, ep.yt_video_id);
-  await logAgenda(ep.id, actor, "atualizou o vídeo no YouTube");
+  const data = m.publishAt.getTime() > Date.now() ? await agendarSePrivado(ep.yt_video_id, m.publishAt) : "passou";
+  await logAgenda(ep.id, actor, "atualizou o vídeo no YouTube", data === "estreia" ? "estreia já pública: a data fica a do YouTube" : undefined);
+}
+
+/**
+ * Privado + publishAt só vale para vídeo que ainda não saiu. Vídeo já público
+ * (a estreia marcada no Studio fica pública antes da hora) faz o YouTube
+ * responder 503 backendError: nesse caso a data não é mexida.
+ */
+async function agendarSePrivado(videoId: string, publishAt: Date): Promise<"agendado" | "estreia"> {
+  const st = await videoState(videoId);
+  if (st?.privacy === "public") return "estreia";
+  await publishVideo(videoId, publishAt);
+  return "agendado";
 }
 
 /** Episódio remarcado: a estreia acompanha. */
 export async function reagendarVideo(ep: Episodio, inicio: Date): Promise<void> {
-  if (ep.yt_video_id && inicio.getTime() > Date.now()) await publishVideo(ep.yt_video_id, inicio);
+  if (!ep.yt_video_id || inicio.getTime() <= Date.now()) return;
+  if ((await agendarSePrivado(ep.yt_video_id, inicio)) === "estreia")
+    throw new Error("O vídeo já é uma estreia pública no YouTube: mude o horário dela no YouTube Studio.");
 }
 
 /** Episódio cancelado: o vídeo fica privado, sem estrear sozinho. Upload no meio para. */
