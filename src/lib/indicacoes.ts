@@ -34,7 +34,7 @@ export type Indicacao = {
   interesse: string | null;
   quadro: string | null;
   papel: IndicacaoPapel;
-  origem: "registro" | "link";
+  origem: "registro" | "link" | "cupom";
   status: IndicacaoStatus;
   ciclo: Ciclo | null;
   mensal_cents: number | null;

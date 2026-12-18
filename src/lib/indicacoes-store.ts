@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { getResellerByCode } from "@/lib/shop";
+import { normalizeCoupon } from "@/lib/commission";
 import type { Reseller } from "@/lib/types";
 
 type LeadPayload = {
@@ -19,6 +20,10 @@ export async function parceiroDoCookie(): Promise<Reseller | null> {
   return slug ? getResellerByCode(slug).catch(() => null) : null;
 }
 
+/** Erro de `gravarLead` quando o cupom digitado não é de nenhum parceiro ativo. */
+export const CUPOM_INVALIDO = "cupom-invalido";
+export const MSG_CUPOM_INVALIDO = "Cupom não encontrado. Confira com quem indicou ou deixe o campo em branco.";
+
 /**
  * Grava o lead e, se ele chegou pelo link de um parceiro, credita a indicação
  * a ele (aparece no painel como "chegou pelo seu link").
@@ -28,12 +33,23 @@ export async function parceiroDoCookie(): Promise<Reseller | null> {
  */
 export async function gravarLead(
   lead: LeadPayload,
-  extra: { interesse?: string; quadro?: string | null } = {},
+  extra: { interesse?: string; quadro?: string | null; cupom?: string | null } = {},
 ): Promise<{ error: string | null }> {
   const admin = createAdminSupabase();
   if (!admin) return { error: "sem service role" };
 
-  const parceiro = await parceiroDoCookie();
+  // Cupom digitado vale mais que o cookie do link: é a pessoa dizendo quem indicou.
+  const cupom = normalizeCoupon(extra.cupom ?? "");
+  const doCookie = cookies().get("pfc_ref")?.value ?? null;
+  let parceiro: Reseller | null;
+  if (cupom) {
+    parceiro = await getResellerByCode(cupom).catch(() => null);
+    if (!parceiro) return { error: CUPOM_INVALIDO };
+  } else {
+    parceiro = await parceiroDoCookie();
+  }
+  // O formulário já vem com o cupom do link preenchido: aí a origem segue sendo o link.
+  const origem = cupom && cupom !== doCookie ? "cupom" : "link";
   const source = parceiro ? `${lead.source}:parceiro:${parceiro.slug}` : lead.source;
 
   let leadId: string | null = null;
@@ -61,7 +77,7 @@ export async function gravarLead(
       interesse: extra.interesse?.slice(0, 300) ?? null,
       quadro: extra.quadro ?? null,
       papel: "indicou",
-      origem: "link",
+      origem,
     });
   }
   return { error: null };

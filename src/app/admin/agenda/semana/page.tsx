@@ -1,6 +1,6 @@
 import AdminHeader from "@/components/admin/AdminHeader";
 import ProducaoForm from "@/components/admin/ProducaoForm";
-import { requireAdmin } from "@/lib/auth";
+import { requireAcesso } from "@/lib/auth";
 import { episodiosDaSemana, getSemana, legendaSemana, resumoCard } from "@/lib/agenda/semana";
 import { TZ, addDays, brtDate, db, segundaDe, type SemanaArte } from "@/lib/agenda/store";
 import { signedUrls } from "@/lib/producao/store";
@@ -8,8 +8,8 @@ import { activeConnection } from "@/lib/social/store";
 import { escolherSemanaAction, gerarSemanaAction, semanaInstagramAction, semanaResetAction } from "../actions";
 
 export const dynamic = "force-dynamic";
-// A arte da semana sai do Gemini dentro da action.
-export const maxDuration = 300;
+// A arte da semana é montada (sharp + fontes vetorizadas) dentro da action.
+export const maxDuration = 60;
 
 const input =
   "bg-[#0a0a0a] border border-[#2a2a2a] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-white/25 focus:outline-none focus:border-gold-500/50";
@@ -21,7 +21,7 @@ const quando = (iso: string) =>
 const ddmm = (d: string) => d.slice(8) + "/" + d.slice(5, 7);
 
 export default async function SemanaPage({ searchParams }: { searchParams: { de?: string } }) {
-  await requireAdmin();
+  await requireAcesso("agenda.ver");
   const hoje = brtDate(new Date());
   const segunda = segundaDe(/^\d{4}-\d{2}-\d{2}$/.test(searchParams.de ?? "") ? searchParams.de! : hoje);
   const domingo = addDays(segunda, 6);
@@ -55,9 +55,8 @@ export default async function SemanaPage({ searchParams }: { searchParams: { de?
             </div>
           </div>
           <p className="text-white/40 text-sm mt-1 max-w-3xl">
-            Uma arte 3:4 com todos os episódios confirmados da semana, um card por episódio, na ordem. A IA usa a arte
-            escolhida de cada episódio como referência (pessoas, logo e cenário) e escreve as datas exatamente como
-            abaixo — confira antes de publicar.
+            Uma arte 3:4 com todos os episódios confirmados da semana, um card por episódio, na ordem. Cada card leva a
+            arte escolhida do episódio como ela é (sem IA redesenhando ninguém), com a data, o dia e o horário abaixo.
           </p>
         </div>
 
@@ -87,15 +86,15 @@ export default async function SemanaPage({ searchParams }: { searchParams: { de?
           )}
           {semArte > 0 && (
             <p className="text-yellow-300/70 text-xs mt-3">
-              {semArte === 1 ? "Um episódio está" : `${semArte} episódios estão`} sem arte escolhida: o card sai das fotos e do
-              logo direto, com menos fidelidade à arte do episódio.
+              {semArte === 1 ? "Um episódio está" : `${semArte} episódios estão`} sem arte escolhida: o card usa uma foto de quem
+              participa (ou o logo do quadro). Escolha a arte do episódio antes, para o card sair com ela.
             </p>
           )}
           {itens.length > 0 && (
             <ProducaoForm
               action={gerarSemanaAction}
               label={artes.length ? "Gerar outra versão" : "Gerar arte da semana"}
-              pending="Gerando (~1 min)..."
+              pending="Montando..."
               className="mt-4 flex flex-wrap items-center gap-3"
               buttonClassName="px-3 py-1.5 rounded-lg text-xs font-bold border border-gold-500/40 text-gold-400 hover:bg-gold-500/10"
             >
@@ -158,6 +157,7 @@ export default async function SemanaPage({ searchParams }: { searchParams: { de?
                     {semana.ig_status === "agendado" && semana.ig_publicar_em && <p className="text-violet-300">Programado para {quando(semana.ig_publicar_em)}.</p>}
                     {semana.ig_status === "publicando" && <p className="text-sky-400">Publicando...</p>}
                     {semana.ig_status === "erro" && <p className="text-red-400 break-words">Erro: {semana.ig_erro}</p>}
+                    {semana.ig_status === "publicado" && semana.ig_erro && <p className="text-yellow-300 break-words">{semana.ig_erro}</p>}
                     {semana.ig_status === "publicado" && (
                       <p className="text-emerald-400">
                         ✓ Publicado {semana.ig_post_url && <a href={semana.ig_post_url} target="_blank" className="underline">ver ↗</a>}

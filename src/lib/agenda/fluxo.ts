@@ -11,12 +11,13 @@ import {
   setThumbnail,
   updateBroadcast,
 } from "@/lib/producao/youtube-api";
-import { MetaError, igBusinessDiscovery, igContainerStatus, igCreateImage, igPublish } from "@/lib/social/meta";
+import { MetaError, avisoCollab, igBusinessDiscovery, igContainerStatus, igCreateImage, igCreateImageComCollab, igPublish } from "@/lib/social/meta";
 import { activeConnection, revokeConnection } from "@/lib/social/store";
 import { gerarArtes, type OpcoesArte } from "./arte";
 import { gerarBriefing } from "./briefing";
 import { calendarAccount, deleteEvent, upsertEvent } from "./gcal";
 import { runSemanaQueue } from "./semana";
+import { trocarData } from "./trocar-data";
 import { reagendarVideo, suspenderVideo } from "./video";
 import {
   CONVIDADO,
@@ -26,7 +27,10 @@ import {
   getArte,
   getEpisodio,
   logAgenda,
+  ehGravado,
+  naoEstreou,
   newToken,
+  quandoLongo,
   updateConvidado,
   updateEpisodio,
   vagasLivres,
@@ -132,7 +136,7 @@ export async function agendar(quadro: QuadroId, inicio: string, dados: NovoConvi
  * Sem `dados`, sai sem convidado (PFC News: só o apresentador da semana).
  */
 export async function criarEpisodio(
-  ep: { quadro: QuadroId; inicio: string; duracao_min: number; tema: string | null },
+  ep: { quadro: QuadroId; inicio: string; duracao_min: number; tema: string | null; gravado?: boolean },
   dados: NovoConvidado | null,
   actor: string | null
 ): Promise<{ episodioId: string; convidado: Convidado | null }> {
@@ -184,6 +188,25 @@ export async function sincronizarAgenda(epId: string, actor: string): Promise<vo
 
 // ---- Status ----
 
+/**
+ * Gravado antes (ex.: recesso de fim de ano): vai ao ar como estreia, com o vídeo
+ * agendado no YouTube, em vez de live. A live que já existia sai do ar.
+ */
+export async function marcarGravado(epId: string, gravado: boolean, actor: string): Promise<void> {
+  const ep = await mustGet(epId);
+  if (ep.status === "cancelado") throw new Error("Episódio cancelado.");
+  if (!gravado && ep.quadro === "pfc-visita") throw new Error("O PFC Visita é sempre gravado.");
+  if (!gravado && (ep.video_drive_id || ep.video_arquivo_id)) throw new Error("Já tem vídeo ligado: ele vai ao ar como estreia.");
+  if (gravado && ep.yt_broadcast_id) {
+    await deleteBroadcast(ep.yt_broadcast_id);
+    await updateEpisodio(ep.id, { yt_broadcast_id: null });
+    await logAgenda(ep.id, actor, "apagou a live (o episódio vai ao ar como estreia)");
+  }
+  await updateEpisodio(ep.id, { gravado });
+  await logAgenda(ep.id, actor, gravado ? "marcou como gravado: vai ao ar como estreia" : "voltou para ao vivo");
+  await sincronizarAgenda(ep.id, actor);
+}
+
 export async function confirmar(epId: string, actor: string): Promise<void> {
   const ep = await mustGet(epId);
   if (ep.status === "cancelado") throw new Error("Episódio cancelado: crie outro.");
@@ -207,16 +230,60 @@ export async function cancelar(epId: string, actor: string, motivo: string | nul
   await suspenderVideo(ep).catch((e) => logAgenda(ep.id, actor, "falhou ao tirar o vídeo da agenda do YouTube", msg(e)));
 }
 
-export async function remarcar(epId: string, inicio: Date, duracaoMin: number, actor: string): Promise<void> {
+/** Ação gravada no histórico; a tela usa a última para listar o que falta refazer. */
+export const REAGENDOU = "reagendou";
+
+/**
+ * Muda a data do episódio, inclusive do que passou da data sem ir ao ar (a
+ * rodada da agenda já o tinha dado como gravado): volta a confirmado. A data
+ * antiga sai da legenda e dos textos do YouTube; o post já publicado fica no
+ * perfil (com a data velha) e o Instagram volta a ficar livre para postar de novo.
+ * A arte tem a data desenhada: a tela avisa para gerar outra.
+ */
+export async function reagendar(epId: string, inicio: Date, duracaoMin: number, motivo: string | null, actor: string): Promise<void> {
   const ep = await mustGet(epId);
+  if (ep.status === "cancelado") throw new Error("Episódio cancelado: crie outro.");
+  if (inicio.getTime() <= Date.now()) throw new Error("Escolha uma data que ainda não passou.");
+  const antes = new Date(ep.inicio);
+  if (ep.yt_video_id && antes.getTime() <= Date.now()) {
+    throw new Error("O vídeo já estreou no YouTube nessa data. Para ir ao ar de novo, crie outro episódio.");
+  }
+  if (ep.ig_status === "publicando") throw new Error("O Instagram está publicando agora: espere um minuto e tente de novo.");
+
+  const mudou = inicio.getTime() !== antes.getTime();
+  const troca = (s: string | null | undefined) => (s && mudou ? trocarData(s, antes, inicio) : s);
+  const b = ep.briefing;
+  const briefing = b
+    ? { ...b, legenda_ig: troca(b.legenda_ig) ?? "", titulo_live: troca(b.titulo_live) ?? "", descricao_yt: troca(b.descricao_yt) ?? "" }
+    : null;
   const { error } = await db()
     .from("agenda_episodios")
-    .update({ inicio: inicio.toISOString(), duracao_min: duracaoMin, updated_at: new Date().toISOString() })
+    .update({
+      inicio: inicio.toISOString(),
+      duracao_min: duracaoMin,
+      // Passou da data sem ir ao ar: volta para a fila do que vai acontecer.
+      status: ep.status === "realizado" ? "confirmado" : ep.status,
+      briefing,
+      ig_legenda: troca(ep.ig_legenda) ?? null,
+      // Post programado ou publicado foi com a arte e a legenda da data antiga.
+      ...(mudou ? { ig_status: "nenhum" as const, ig_publicar_em: null, ig_erro: null, ig_posts: [] } : {}),
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", ep.id);
   if (error) throw new Error(error.code === "23505" ? "Já tem episódio desse quadro nesse horário." : error.message);
-  await logAgenda(ep.id, actor, "remarcou", inicio.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }));
+
+  await logAgenda(ep.id, actor, REAGENDOU, `${quandoLongo(ep.inicio)} → ${quandoLongo(inicio.toISOString())}${motivo ? ` · ${motivo}` : ""}`);
+  if (ep.status === "realizado") await logAgenda(ep.id, actor, "voltou para confirmado (não foi ao ar)");
+  if (!mudou) {
+    // Só a duração mudou: nada a refazer.
+  } else if (ep.ig_posts.length) {
+    await logAgenda(ep.id, actor, "deixou no perfil os posts com a data antiga", ep.ig_posts.map((p) => p.url ?? p.id).join(" "));
+  } else if (ep.ig_status === "agendado") {
+    await logAgenda(ep.id, actor, "cancelou o post programado do Instagram (data antiga)");
+  }
+
   await sincronizarAgenda(ep.id, actor);
-  if (ep.yt_broadcast_id) await sincronizarLive(ep.id, actor);
+  if (ep.yt_broadcast_id) await sincronizarLive(ep.id, actor).catch((e) => logAgenda(ep.id, actor, "falhou ao reagendar a live", msg(e)));
   await reagendarVideo(ep, inicio).catch((e) => logAgenda(ep.id, actor, "falhou ao reagendar o vídeo", msg(e)));
 }
 
@@ -274,7 +341,7 @@ function liveInput(ep: Episodio, convidados: Convidado[]) {
 export async function sincronizarLive(epId: string, actor: string): Promise<string> {
   const ep = await mustGet(epId);
   if (ep.status !== "confirmado") throw new Error("Confirme o episódio antes de criar a live.");
-  if (ep.video_drive_id) throw new Error("Episódio gravado: ele vai para o YouTube pelo envio do vídeo, não por live.");
+  if (ehGravado(ep)) throw new Error("Episódio gravado: ele vai para o YouTube pelo envio do vídeo, como estreia, não por live.");
   if (!(await connectedChannel())) throw new Error("Canal do YouTube não conectado (/admin/producao/config).");
   const convidados = await convidadosDe(ep.id);
   const input = liveInput(ep, convidados);
@@ -350,15 +417,19 @@ async function publicarInstagram(epId: string): Promise<void> {
     const urls = await signedUrls([arte.feed_path, arte.story_path]);
 
     const posts = [...ep.ig_posts];
+    let aviso: string | null = null;
     for (const formato of ep.ig_formatos) {
       if (posts.some((p) => p.formato === formato)) continue;
       const url = urls.get(formato === "feed" ? arte.feed_path : arte.story_path);
       if (!url) throw new Error("Não consegui assinar a URL da arte.");
-      const container = await igCreateImage(conn.accountId, conn.token, url, {
-        story: formato === "story",
-        caption: ep.ig_legenda ?? "",
-        collaborators,
-      });
+      let container: string;
+      if (formato === "story") {
+        container = await igCreateImage(conn.accountId, conn.token, url, { story: true });
+      } else {
+        const r = await igCreateImageComCollab(conn.accountId, conn.token, url, { caption: ep.ig_legenda ?? "", collaborators });
+        container = r.id;
+        aviso = avisoCollab(r.recusados);
+      }
       // Imagem costuma ficar pronta na hora; espera até 30 s por garantia.
       for (let i = 0; i < 6; i++) {
         const s = await igContainerStatus(container, conn.token);
@@ -370,8 +441,10 @@ async function publicarInstagram(epId: string): Promise<void> {
       posts.push({ formato, id: r.id, url: r.url });
       await updateEpisodio(ep.id, { ig_posts: posts });
       await logAgenda(ep.id, AUTOMACAO, `publicou no Instagram (${formato})`, r.url ?? undefined);
+      if (formato === "feed" && aviso) await logAgenda(ep.id, AUTOMACAO, "collab recusado pela Meta", aviso);
     }
-    await updateEpisodio(ep.id, { ig_status: "publicado", ig_erro: null });
+    // Publicado com ig_erro = aviso (o post saiu, o convite de collab não).
+    await updateEpisodio(ep.id, { ig_status: "publicado", ig_erro: aviso });
   } catch (e) {
     if (e instanceof MetaError && e.tokenDead && conn) await revokeConnection(conn.id);
     await updateEpisodio(ep.id, { ig_status: "erro", ig_erro: msg(e) });
@@ -395,16 +468,18 @@ export async function runAgendaQueue(): Promise<{ instagram: number; semanas: nu
   for (const d of devidos ?? []) await publicarInstagram(d.id);
   const semanas = await runSemanaQueue();
 
-  // Confirmado cuja gravação terminou há mais de 3 h vira realizado.
+  // Confirmado cuja gravação terminou há mais de 3 h vira realizado. O gravado
+  // só estreia se o vídeo subiu: sem ele, fica confirmado e a tela pede para reagendar.
   const { data: passados } = await db()
     .from("agenda_episodios")
-    .select("id, inicio, duracao_min")
+    .select("id, quadro, inicio, duracao_min, gravado, video_drive_id, video_arquivo_id, yt_video_id")
     .eq("status", "confirmado")
     .lt("inicio", agora);
   let realizados = 0;
   for (const p of passados ?? []) {
     const fim = new Date(p.inicio).getTime() + (p.duracao_min + 180) * 60_000;
     if (fim > Date.now()) continue;
+    if (naoEstreou(p)) continue;
     await updateEpisodio(p.id, { status: "realizado" });
     await logAgenda(p.id, AUTOMACAO, "marcou como realizado");
     realizados++;

@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   description:
     "O ecossistema de conteúdo regional de Mogi Guaçu: lives semanais, quadros especializados e Shorts diários. Assista aos episódios, conheça os quadros e conecte sua marca à conversa da cidade.",
   keywords:
-    "Fora da Caixa, Papo Fora da Caixa, podcast Mogi Guaçu, PFC, lives, quadros, PFC News, PFC Visita, Lado A Lado B, Tateios Escolares, patrocínio podcast, parceria local",
+    "Fora da Caixa, Papo Fora da Caixa, podcast Mogi Guaçu, PFC, lives, quadros, PFC News, PFC Visita, Lado A Lado B, Tateios Escolares, PFC Esporte Clube, PFC Papo Fit, patrocínio podcast, parceria local",
   authors: [{ name: "Fora da Caixa" }],
   // Mesmo host que robots.ts e sitemap.ts anunciam. Se aqui dissesse outro
   // domínio, as URLs absolutas do OG apontariam para um site e o sitemap para

@@ -82,7 +82,23 @@ export async function instagramDoDia(quadro: QuadroId): Promise<InstagramTela> {
     .neq("status", "cancelado")
     .gte("inicio", new Date(agora - 10 * 3600_000).toISOString())
     .lte("inicio", new Date(agora + 14 * 3600_000).toISOString());
-  const ep = (eps ?? []).sort((a, b) => Math.abs(new Date(a.inicio).getTime() - agora) - Math.abs(new Date(b.inicio).getTime() - agora))[0];
+  let ep = (eps ?? []).sort((a, b) => Math.abs(new Date(a.inicio).getTime() - agora) - Math.abs(new Date(b.inicio).getTime() - agora))[0];
+  if (!ep) {
+    // Episódio gravado antes da estreia: vale o próximo gravado dos próximos 7 dias
+    // (a mesma regra da cena "Em instantes").
+    const { data: proximo } = await db()
+      .from("agenda_episodios")
+      .select("id, tema, inicio")
+      .eq("quadro", quadro)
+      .eq("gravado", true)
+      .neq("status", "cancelado")
+      .gt("inicio", new Date(agora).toISOString())
+      .lte("inicio", new Date(agora + 7 * 24 * 3600_000).toISOString())
+      .order("inicio")
+      .limit(1)
+      .maybeSingle();
+    if (proximo) ep = proximo;
+  }
   const tema = QUADROS[quadro];
   const vazio = { quadro: tema.name, cor: tema.accent[1], titulo: ep?.tema ?? null, perfis: [] };
   if (!ep) return vazio;

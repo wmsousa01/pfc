@@ -12,7 +12,8 @@ export type QuadroId =
   | "pfc-news"
   | "pfc-visita"
   | "tateios-escolares"
-  | "pfc-esporte-clube";
+  | "pfc-esporte-clube"
+  | "pfc-papo-fit";
 
 export type QuadroTheme = {
   id: QuadroId;
@@ -118,6 +119,22 @@ export const QUADROS: Record<QuadroId, QuadroTheme> = {
     selo: { bg: "#0d2a1b", text: "#f3e6c8" },
     light:
       "a sports-club look: deep forest-green light strips near the left and right edges, a subtle green diamond net pattern out of focus in the background, warm cream key light",
+  },
+  "pfc-papo-fit": {
+    id: "pfc-papo-fit",
+    name: "PFC Papo Fit",
+    episodes: "PFC Papo Fit",
+    cuts: "Cortes PFC Papo Fit",
+    // Brand board (V1.0): amarelo #FFCC00 sobre preto #090909, headline em
+    // itálico pesado e diagonais. Sem neon nem brilho: luz de cinema, sóbria.
+    accent: ["#ffe066", "#ffcc00", "#e6b800"],
+    stroke: "#090909",
+    glow: "#ffcc00",
+    italic: true,
+    rim: "#ffd633",
+    selo: { bg: "#ffcc00", text: "#090909" },
+    light:
+      "a cinematic editorial sports look: deep black and graphite background, controlled contrast with deep shadows, one or two thin diagonal yellow (#FFCC00) light accents, no neon, no glow, no gym equipment",
   },
 };
 

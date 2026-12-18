@@ -1,7 +1,7 @@
 import AdminHeader from "@/components/admin/AdminHeader";
 import { EspacoHeader } from "@/components/admin/Espaco";
 import ProducaoForm from "@/components/admin/ProducaoForm";
-import { requireAdmin } from "@/lib/auth";
+import { requireAcesso } from "@/lib/auth";
 import { db, type Apresentador } from "@/lib/agenda/store";
 import { TIPOS_MATERIAL, listCadastros, materiaisDoCadastro, type Cadastro, type CadastroStatus } from "@/lib/apresentadores/store";
 import { site } from "@/lib/config";
@@ -27,7 +27,7 @@ const dataHora = (iso: string) =>
 const nomeQuadro = (q: string) => (isQuadroId(q) ? QUADROS[q].name : q);
 
 export default async function ApresentadoresPage({ searchParams }: { searchParams: { aba?: string } }) {
-  await requireAdmin();
+  await requireAcesso("apresentadores.ver");
   const aba = (ABAS.find((a) => a.key === searchParams.aba)?.key ?? "pendente") as CadastroStatus;
   const todos = await listCadastros();
   const lista = todos.filter((c) => c.status === aba);
@@ -128,6 +128,7 @@ function CadastroCard({
         </div>
         <div className="flex flex-wrap gap-2">
           <a href={link} target="_blank" className={btn2}>Abrir link pessoal</a>
+          {c.pasta_id && <a href={`/admin/arquivos?pasta=${c.pasta_id}`} className={btn2}>Arquivos grandes</a>}
           <a
             href={`https://wa.me/${c.whatsapp}?text=${encodeURIComponent(`Oi, ${c.nome.split(" ")[0]}! Seu link para mandar fotos e materiais do Fora da Caixa: ${link}`)}`}
             target="_blank"

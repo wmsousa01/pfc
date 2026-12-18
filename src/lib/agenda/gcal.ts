@@ -2,7 +2,7 @@ import "server-only";
 import { QUADROS, isQuadroId } from "@/lib/producao/quadros";
 import { clearConfig, getConfig, setConfig } from "@/lib/producao/store";
 import { tokenRequest } from "@/lib/producao/youtube-api";
-import { TZ, linkConvidado, type Convidado, type Episodio } from "./store";
+import { TZ, ehGravado, linkConvidado, type Convidado, type Episodio } from "./store";
 
 /**
  * Google Calendar com conexão própria, separada da do YouTube: o canal
@@ -91,18 +91,29 @@ function eventBody(ep: Episodio, convidados: Convidado[], equipe: string[], yout
   const emails = new Set<string>(equipe);
   for (const c of convidados) if (c.email) emails.add(c.email.toLowerCase());
 
-  const description = [
-    `Gravação do ${quadro} com ${nomes}.`,
-    ep.tema && `Tema: ${ep.tema}`,
-    youtubeUrl && `Live no YouTube: ${youtubeUrl}`,
-    ...convidados.map((c) => `Briefing de ${c.nome}: ${linkConvidado(c.token)}`),
-    "Chegue 20 minutos antes para passar o som. Dúvidas: responda este convite ou chame a produção no WhatsApp.",
-  ]
+  // Gravado antes: o horário é o da estreia no YouTube, ninguém vem ao estúdio.
+  const estreia = ehGravado(ep);
+  const description = (
+    estreia
+      ? [
+          `Estreia no YouTube do episódio gravado do ${quadro} com ${nomes}.`,
+          ep.tema && `Tema: ${ep.tema}`,
+          youtubeUrl && `Assista: ${youtubeUrl}`,
+          "Compartilhe com quem você quiser. Dúvidas: responda este convite ou chame a produção no WhatsApp.",
+        ]
+      : [
+          `Gravação do ${quadro} com ${nomes}.`,
+          ep.tema && `Tema: ${ep.tema}`,
+          youtubeUrl && `Live no YouTube: ${youtubeUrl}`,
+          ...convidados.map((c) => `Briefing de ${c.nome}: ${linkConvidado(c.token)}`),
+          "Chegue 20 minutos antes para passar o som. Dúvidas: responda este convite ou chame a produção no WhatsApp.",
+        ]
+  )
     .filter(Boolean)
     .join("\n\n");
 
   return {
-    summary: `${quadro} · ${nomes}`,
+    summary: `${estreia ? "Estreia · " : ""}${quadro} · ${nomes}`,
     description,
     start: { dateTime: inicio.toISOString(), timeZone: TZ },
     end: { dateTime: fim.toISOString(), timeZone: TZ },

@@ -10,7 +10,19 @@ import {
   igPublishingUsage,
   igReelInsights,
 } from "./meta";
-import { IG_TESTES_BLOQUEIO, IG_TESTES_POR_DIA, METRICAS_DIAS, RITMO, dentroDaJanela, ytPorDia } from "./ritmo";
+import {
+  CONTA_BLOQUEADA_MS,
+  DESTAQUE_ATE,
+  IG_TESTES_BLOQUEIO,
+  IG_TESTES_POR_DIA,
+  METRICAS_DIAS,
+  RITMO,
+  contaBloqueadaChave,
+  dentroDaJanela,
+  isDestaque,
+  lerContaBloqueada,
+  ytPorDia,
+} from "./ritmo";
 import { activeConnection, connectionById, revokeConnection, updatePost, type Platform, type SocialPost } from "./store";
 import { youtubeShortMeta } from "./youtube-meta";
 
@@ -158,6 +170,19 @@ async function failed(p: SocialPost, e: unknown): Promise<void> {
     });
     return;
   }
+  // Conta travada pela Meta (confirmar identidade no app): não é falha do
+  // post. Para a rede por CONTA_BLOQUEADA_MS e o post volta para a fila.
+  if (e instanceof MetaError && e.contaBloqueada && (p.platform === "facebook" || p.platform === "instagram")) {
+    const ate = Date.now() + CONTA_BLOQUEADA_MS;
+    await setConfig(contaBloqueadaChave(p.platform), JSON.stringify({ ate: new Date(ate).toISOString(), erro: msg(e) }));
+    await updatePost(p.id, {
+      status: "agendado",
+      container_id: null,
+      error: `Conta travada pela Meta: ${msg(e)}`,
+      scheduled_at: new Date(dentroDaJanela(ate)).toISOString(),
+    });
+    return;
+  }
   const attempts = p.attempts + 1;
   const dead = e instanceof MetaError && e.tokenDead;
   if (dead && p.connection_id) await revokeConnection(p.connection_id);
@@ -185,6 +210,7 @@ async function proximoHorario(
   platform: Platform,
   trial: boolean,
   perfilId: number | null,
+  destaque = false,
   yt: { canal: "cortes" | null; cortesConectado: boolean } = { canal: null, cortesConectado: false }
 ): Promise<Date | null> {
   const day = 86_400_000;
@@ -193,6 +219,7 @@ async function proximoHorario(
     platform === "youtube"
       ? { ...RITMO.youtube, porDia: ytPorDia(yt.canal ?? "principal", yt.cortesConectado) }
       : RITMO[platform];
+  const fimJanela = destaque ? DESTAQUE_ATE : undefined;
   let q = db()
     .from("social_posts")
     .select("published_at, updated_at, trial")
@@ -203,9 +230,16 @@ async function proximoHorario(
   const rows = (data ?? []).map((x) => ({ t: new Date(x.published_at ?? x.updated_at).getTime(), trial: !!x.trial }));
   const times = rows.map((x) => x.t).sort((a, b) => a - b);
 
-  let next = dentroDaJanela(now);
-  if (times.length >= r.porDia) next = Math.max(next, times[times.length - r.porDia] + day);
-  if (times.length > 0) next = Math.max(next, times[times.length - 1] + r.intervaloMin * 60_000);
+  let next = dentroDaJanela(now, fimJanela);
+  // O destaque do episódio não espera o teto nem o intervalo: é um por live.
+  if (!destaque) {
+    if (times.length >= r.porDia) next = Math.max(next, times[times.length - r.porDia] + day);
+    if (times.length > 0) next = Math.max(next, times[times.length - 1] + r.intervaloMin * 60_000);
+  }
+  if (platform === "facebook" || (platform === "instagram" && !perfilId)) {
+    const trava = lerContaBloqueada(await getConfig(contaBloqueadaChave(platform)).catch(() => null));
+    if (trava && Date.parse(trava.ate) > now) next = Math.max(next, Date.parse(trava.ate));
+  }
 
   if (platform === "instagram" && trial) {
     const testes = rows.filter((x) => x.trial).map((x) => x.t).sort((a, b) => a - b);
@@ -220,7 +254,7 @@ async function proximoHorario(
     if (usage >= IG_API_STOP) next = now + 3 * 3_600_000;
   }
   if (next <= now) return null;
-  return new Date(dentroDaJanela(next + Math.random() * JITTER_MS));
+  return new Date(dentroDaJanela(next + Math.random() * (destaque ? 60_000 : JITTER_MS), fimJanela));
 }
 
 /** Atualiza os insights dos Reels publicados nos últimos METRICAS_DIAS. */
@@ -309,7 +343,7 @@ export async function runSocialQueue(limit = 4) {
 
   const { data: due } = await db()
     .from("social_posts")
-    .select("id, platform, trial, perfil_id, canal")
+    .select("id, platform, trial, perfil_id, created_by, canal")
     .eq("status", "agendado")
     .lte("scheduled_at", now)
     .order("scheduled_at", { ascending: true })
@@ -320,7 +354,7 @@ export async function runSocialQueue(limit = 4) {
   for (const row of due ?? []) {
     if (Date.now() - started > BUDGET_MS) break;
     {
-      const slot = await proximoHorario(row.platform as Platform, !!row.trial, row.perfil_id ?? null, {
+      const slot = await proximoHorario(row.platform as Platform, !!row.trial, row.perfil_id ?? null, isDestaque(row), {
         canal: row.canal ?? null,
         cortesConectado,
       });

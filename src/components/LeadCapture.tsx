@@ -4,6 +4,7 @@ import { useFormState, useFormStatus } from "react-dom";
 import { submitLead, type LeadFormState } from "@/app/parcerias/actions";
 import { whatsapp } from "@/lib/config";
 import { WhatsAppIcon } from "@/components/icons";
+import CupomIndicacao from "@/components/CupomIndicacao";
 
 const SEGMENTS = [
   "Comércio / Loja",
@@ -144,6 +145,8 @@ export default function LeadCapture() {
                   placeholder="WhatsApp com DDD *"
                   className={inputCls}
                 />
+
+                <CupomIndicacao className={inputCls} />
 
                 <textarea
                   name="message"

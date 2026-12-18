@@ -9,10 +9,10 @@ export const dynamic = "force-dynamic";
  * para o pedido continuar creditado a ele mesmo que o cliente navegue antes
  * de finalizar.
  *
- * Com ?ir=plano (ou ?ir=parcerias), é o link de patrocínio: leva para o Monte
- * seu plano (ou /parcerias) e o lead que sair de lá vira indicação dele.
+ * Com ?ir=plano (ou ?ir=parcerias / ?ir=papo-fit), é o link de patrocínio: leva
+ * para o Monte seu plano (ou /parcerias, /papo-fit) e o lead que sair de lá vira indicação dele.
  */
-const DESTINOS: Record<string, string> = { plano: "/monte-seu-plano", parcerias: "/parcerias" };
+const DESTINOS: Record<string, string> = { plano: "/monte-seu-plano", parcerias: "/parcerias", "papo-fit": "/papo-fit" };
 
 export async function GET(
   request: NextRequest,

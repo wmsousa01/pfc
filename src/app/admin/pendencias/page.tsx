@@ -1,8 +1,8 @@
 import AdminHeader from "@/components/admin/AdminHeader";
 import { EspacoHeader, selo } from "@/components/admin/Espaco";
 import { ICONES } from "@/components/admin/nav";
-import { requireAdmin } from "@/lib/auth";
-import { quandoLongo, type Convidado, type Episodio } from "@/lib/agenda/store";
+import { requireAcesso } from "@/lib/auth";
+import { naoEstreou, quandoLongo, type Convidado, type Episodio } from "@/lib/agenda/store";
 import type { Cadastro } from "@/lib/apresentadores/store";
 import { db, type ProducaoVideo } from "@/lib/producao/store";
 import type { ProducaoLive } from "@/lib/producao/lives";
@@ -35,19 +35,34 @@ type Linha = { id: string; href: string; titulo: string; detalhe: string; erro?:
 type Secao = { key: string; titulo: string; icone: string; area: string; areaHref: string; alerta?: boolean; itens: Linha[] };
 
 export default async function PendenciasPage() {
-  await requireAdmin();
+  await requireAcesso("pendencias.ver");
 
-  const [pedidos, revisar, cortesErro, lives, posts, cadastros] = await Promise.all([
+  const agora = new Date();
+  const [pedidos, revisar, cortesErro, lives, posts, cadastros, passados] = await Promise.all([
     linhas<Episodio>(() => db().from("agenda_episodios").select("*").eq("status", "solicitado").order("inicio").limit(50)),
     linhas<ProducaoVideo>(() => db().from("producao_videos").select("*").eq("status", "revisar").order("uploaded_at", { ascending: false }).limit(50)),
     linhas<ProducaoVideo>(() => db().from("producao_videos").select("*").eq("status", "erro").order("updated_at", { ascending: false }).limit(50)),
     linhas<ProducaoLive>(() => db().from("producao_lives").select("*").in("status", ["detectada", "erro"]).order("ended_at", { ascending: false }).limit(30)),
     linhas<SocialPost>(() => db().from("social_posts").select("*").eq("status", "erro").order("scheduled_at", { ascending: false }).limit(50)),
     linhas<Cadastro>(() => db().from("apresentadores_cadastros").select("*").eq("status", "pendente").order("created_at").limit(50)),
+    // Gravados dos últimos 30 dias cuja data passou: os que não subiram ao YouTube não foram ao ar.
+    linhas<Episodio>(() =>
+      db()
+        .from("agenda_episodios")
+        .select("*")
+        .in("status", ["confirmado", "realizado"])
+        .is("yt_video_id", null)
+        .lt("inicio", agora.toISOString())
+        .gte("inicio", new Date(agora.getTime() - 30 * 86_400_000).toISOString())
+        .order("inicio", { ascending: false })
+        .limit(50)
+    ),
   ]);
+  const naoForam = passados.filter(naoEstreou);
 
-  const convidados = pedidos.length
-    ? await linhas<Convidado>(() => db().from("agenda_convidados").select("*").in("episodio_id", pedidos.map((e) => e.id)))
+  const eps = [...pedidos, ...naoForam];
+  const convidados = eps.length
+    ? await linhas<Convidado>(() => db().from("agenda_convidados").select("*").in("episodio_id", eps.map((e) => e.id)))
     : [];
   const nomes = (e: Episodio) =>
     convidados.filter((c) => c.episodio_id === e.id).map((c) => c.nome).join(", ") || e.tema || "Sem convidado";
@@ -66,6 +81,21 @@ export default async function PendenciasPage() {
         href: `/admin/agenda/${e.id}`,
         titulo: nomes(e),
         detalhe: `${quadro(e.quadro)} · ${quandoLongo(e.inicio)}`,
+      })),
+    },
+    {
+      key: "nao-foram-ao-ar",
+      titulo: "Episódios que não foram ao ar (reagendar)",
+      icone: ICONES.agenda,
+      area: "Agenda",
+      areaHref: "/admin/agenda",
+      alerta: naoForam.length > 0,
+      itens: naoForam.map((e) => ({
+        id: e.id,
+        href: `/admin/agenda/${e.id}`,
+        titulo: nomes(e),
+        detalhe: `${quadro(e.quadro)} · era ${quandoLongo(e.inicio)} · o vídeo não subiu`,
+        selo: { label: "Reagendar", cls: erroCls },
       })),
     },
     {

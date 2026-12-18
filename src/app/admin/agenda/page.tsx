@@ -2,7 +2,7 @@ import AdminHeader from "@/components/admin/AdminHeader";
 import CopyButton from "@/components/CopyButton";
 import { Coluna, EspacoHeader, GrupoColuna, Quadro, cartao, diaLabel, porDia } from "@/components/admin/Espaco";
 import ProducaoForm from "@/components/admin/ProducaoForm";
-import { requireAdmin } from "@/lib/auth";
+import { requireAcesso } from "@/lib/auth";
 import { calendarAccount } from "@/lib/agenda/gcal";
 import {
   TZ,
@@ -12,8 +12,10 @@ import {
   type Convidado,
   type Episodio,
 } from "@/lib/agenda/store";
+import { ehGravado } from "@/lib/agenda/store";
 import { site } from "@/lib/config";
 import { QUADROS, QUADRO_IDS, isQuadroId } from "@/lib/producao/quadros";
+import { REAGENDOU } from "@/lib/agenda/fluxo";
 import { confirmarAction, novoEpisodioAction } from "./actions";
 import { STATUS_EP } from "./shared";
 
@@ -59,7 +61,7 @@ const VIEWS = ["quadro", "calendario", "novo"] as const;
 type View = (typeof VIEWS)[number];
 
 export default async function AgendaPage({ searchParams }: { searchParams: { mes?: string; view?: string } }) {
-  await requireAdmin();
+  await requireAcesso("agenda.ver");
   // Navegar pelos meses só faz sentido no calendário.
   const view: View = VIEWS.includes(searchParams.view as View)
     ? (searchParams.view as View)
@@ -90,6 +92,25 @@ export default async function AgendaPage({ searchParams }: { searchParams: { mes
     ? await db().from("agenda_convidados").select("*").in("episodio_id", eps.map((e) => e.id)).order("created_at")
     : { data: [] };
   const convidados = (crows ?? []) as Convidado[];
+  // Reagendamentos ("quarta, 25/11 às 19h → segunda, 30/11 às 19h · motivo"), o mais novo primeiro.
+  const { data: rrows } = eps.length
+    ? await db()
+        .from("agenda_eventos")
+        .select("episodio_id, detail, created_at")
+        .eq("action", REAGENDOU)
+        .in("episodio_id", eps.map((e) => e.id))
+        .order("created_at", { ascending: false })
+    : { data: [] };
+  const reagendamentos = ((rrows ?? []) as { episodio_id: string; detail: string | null; created_at: string }[])
+    .map((r) => {
+      const de = (r.detail ?? "").split(" → ")[0];
+      const m = /(\d{2})\/(\d{2})/.exec(de);
+      // O texto não tem o ano: vale o do dia em que foi reagendado.
+      const data = m ? `${r.created_at.slice(0, 4)}-${m[2]}-${m[1]}` : null;
+      return { ep: r.episodio_id, de, data };
+    })
+    .filter((r) => r.de);
+  const reagendadoDe = (id: string) => reagendamentos.find((r) => r.ep === id)?.de ?? null;
   const cs = (id: string) => convidados.filter((c) => c.episodio_id === id);
   const nomes = (id: string) => cs(id).map((c) => c.nome).join(", ") || eps.find((e) => e.id === id)?.tema || "sem convidado";
 
@@ -105,6 +126,11 @@ export default async function AgendaPage({ searchParams }: { searchParams: { mes
   const inicioGrade = new Date(dia1.getTime() - dia1.getUTCDay() * 86_400_000);
   const dias = Array.from({ length: 42 }, (_, i) => brtDate(new Date(inicioGrade.getTime() + i * 86_400_000)));
   const noDia = (d: string) => eps.filter((e) => e.status !== "cancelado" && brtDate(e.inicio) === d);
+  const saiuDoDia = (d: string) =>
+    reagendamentos
+      .filter((r) => r.data === d)
+      .map((r) => eps.find((e) => e.id === r.ep))
+      .filter((e): e is Episodio => !!e && e.status !== "cancelado" && brtDate(e.inicio) !== d);
   const hoje = brtDate(agora);
   const nomeMes = dia1.toLocaleDateString("pt-BR", { timeZone: TZ, month: "long", year: "numeric" });
 
@@ -140,6 +166,14 @@ export default async function AgendaPage({ searchParams }: { searchParams: { mes
         <span className="truncate">{nomeDo(e.quadro)}</span>
       </div>
       <p className="text-white text-[13px] font-medium leading-snug line-clamp-2 mt-1">{nomes(e.id)}</p>
+      {e.status !== "cancelado" && ehGravado(e) && (
+        <p className="text-[10px] mt-1 mr-1 inline-block rounded border border-red-500/40 bg-red-500/10 text-red-300 px-1.5 py-0.5">▶ Estreia</p>
+      )}
+      {e.status !== "cancelado" && reagendadoDe(e.id) && (
+        <p className="text-[10px] mt-1 inline-block rounded border border-yellow-500/40 bg-yellow-500/10 text-yellow-300 px-1.5 py-0.5">
+          ↪ Reagendado · era {reagendadoDe(e.id)}
+        </p>
+      )}
     </>
   );
 
@@ -290,13 +324,23 @@ export default async function AgendaPage({ searchParams }: { searchParams: { mes
                             {hora(e.inicio)} {nomes(e.id)}
                           </a>
                         ))}
+                        {saiuDoDia(d).map((e) => (
+                          <a
+                            key={`saiu-${e.id}`}
+                            href={`/admin/agenda/${e.id}`}
+                            className="block text-[11px] leading-tight rounded px-1.5 py-1 truncate border border-dashed border-white/15 text-white/35"
+                            title={`${nomeDo(e.quadro)} · ${nomes(e.id)} · reagendado para ${quandoLongo(e.inicio)}`}
+                          >
+                            <span className="line-through">{nomes(e.id)}</span> ↪ {brtDate(e.inicio).slice(8)}/{brtDate(e.inicio).slice(5, 7)}
+                          </a>
+                        ))}
                       </div>
                     </div>
                   );
                 })}
               </div>
             </div>
-            <p className="text-white/30 text-xs mt-2">Borda tracejada = pedido ainda não confirmado.</p>
+            <p className="text-white/30 text-xs mt-2">Borda tracejada = pedido ainda não confirmado. Riscado com ↪ = episódio reagendado (a seta mostra a data nova).</p>
           </section>
         )}
 
@@ -322,6 +366,13 @@ export default async function AgendaPage({ searchParams }: { searchParams: { mes
                 <input type="number" name="duracao" defaultValue={90} min={15} step={15} className={`${input} w-24`} title="Duração (min)" />
                 <input name="tema" placeholder="Tema (obrigatório sem convidado)" className={`${input} w-72`} />
               </div>
+              <label className="flex items-start gap-2 text-sm text-white/70 max-w-2xl">
+                <input type="checkbox" name="gravado" value="1" className="mt-1 accent-yellow-500" />
+                <span>
+                  Já gravado: vai ao ar como <b className="text-white">estreia</b> no YouTube na data e hora acima, sem live
+                  (ex.: episódios gravados antes do recesso). O vídeo sobe pela central de arquivos e fica agendado.
+                </span>
+              </label>
               <div className="flex flex-wrap gap-2">
                 <input name="nome" placeholder="Nome do convidado (vazio = sem convidado)" className={`${input} w-72`} />
                 <input name="instagram" placeholder="@instagram" className={`${input} w-40`} />

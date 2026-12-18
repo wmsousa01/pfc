@@ -5,13 +5,14 @@ import CopyButton from "@/components/CopyButton";
 import ProducaoForm from "@/components/admin/ProducaoForm";
 import Diferenca from "@/components/agenda/Diferenca";
 import MaterialUploader from "@/components/agenda/MaterialUploader";
-import { requireAdmin } from "@/lib/auth";
+import { requireAcesso } from "@/lib/auth";
 import { pautaTexto } from "@/lib/agenda/briefing";
 import { blocosDoEspelho, linkEspelho, linkRevisao } from "@/lib/agenda/espelho";
 import { CAMPOS, sugestoesDe, valorDoCampo } from "@/lib/agenda/sugestoes";
-import { youtubeUrl } from "@/lib/agenda/fluxo";
+import { REAGENDOU, youtubeUrl } from "@/lib/agenda/fluxo";
 import { calendarAccount } from "@/lib/agenda/gcal";
 import { listarPasta, pastaDrive, type ArquivoDrive } from "@/lib/agenda/video";
+import { tamanhoLegivel, type Arquivo, type Pasta } from "@/lib/arquivos/store";
 import {
   MATERIAL_TIPOS,
   TZ,
@@ -22,6 +23,8 @@ import {
   getEpisodio,
   linkConvidado,
   materiaisDe,
+  ehGravado,
+  naoEstreou,
   quandoLongo,
   type Arte,
   type Evento,
@@ -59,13 +62,14 @@ import {
   pautaNewsAction,
   perfilIgAction,
   realizadoAction,
-  remarcarAction,
+  reagendarAction,
   removerConvidadoAction,
   salvarBriefingAction,
   tirarRoteiroAction,
   extraAction,
   removerExtraAction,
   sugestaoAction,
+  gravadoAction,
 } from "../actions";
 import { STATUS_EP } from "../shared";
 
@@ -90,7 +94,7 @@ function localInput(iso: string): string {
 }
 
 export default async function EpisodioPage({ params }: { params: { id: string } }) {
-  await requireAdmin();
+  await requireAcesso("agenda.ver");
   const ep = await getEpisodio(params.id);
   if (!ep) notFound();
   const t = isQuadroId(ep.quadro) ? QUADROS[ep.quadro] : null;
@@ -123,29 +127,95 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
   const nomeAlvo = (convidadoId: string | null, apresentadorId: string | null) =>
     convidados.find((c) => c.id === convidadoId)?.nome ?? hosts.find((h) => h.id === apresentadorId)?.nome ?? null;
   const aprovada = artes.find((a) => a.id === ep.arte_id) ?? null;
-  // Episódio gravado: o PFC Visita, ou qualquer um que já tenha vídeo ligado.
-  const gravado = ep.quadro === "pfc-visita" || !!ep.video_drive_id;
+  // O que a arte usa dos materiais (o resto fica de fora); o primeiro frame é a foto base.
+  const naArte = materiais.filter((m) => m.usar_na_arte);
+  const framesNaArte = naArte.filter((m) => m.tipo === "frame");
+  // Episódio gravado: o PFC Visita, o marcado como gravado ou qualquer um que já tenha vídeo ligado.
+  const temVideo = !!(ep.video_drive_id || ep.video_arquivo_id);
+  const gravado = ehGravado(ep);
+  // Dá para alternar entre ao vivo e estreia enquanto não há vídeo ligado.
+  const podeAlternar = ep.status !== "cancelado" && ep.status !== "realizado" && ep.quadro !== "pfc-visita" && !temVideo;
+  // O roteiro escrito antes de marcar como gravado ainda fala em "ao vivo".
+  const b = ep.briefing;
+  const marcouGravado = eventos.find((e) => e.action === "marcou como gravado: vai ao ar como estreia");
+  const roteiroAoVivo = gravado && !!marcouGravado && !!b && /ao vivo|\blive\b/i.test(`${b.legenda_ig} ${b.descricao_yt}`);
   let arquivos: ArquivoDrive[] = [];
   let erroPasta: string | null = null;
-  if (gravado && !ep.video_drive_id) {
-    try {
-      const todos = await listarPasta(await pastaDrive());
-      const { data: usados } = await db().from("agenda_episodios").select("video_drive_id").not("video_drive_id", "is", null).neq("status", "cancelado");
-      const ja = new Set((usados ?? []).map((u) => u.video_drive_id as string));
-      arquivos = todos.filter((a) => !ja.has(a.id));
-    } catch (e) {
-      erroPasta = e instanceof Error ? e.message : String(e);
+  // Vídeos da central de arquivos (R2): os da pasta com o nome do quadro vêm primeiro.
+  let centralDoQuadro: { id: string; label: string }[] = [];
+  let centralOutros: { id: string; label: string }[] = [];
+  let pastaDoVideo: string | null = null;
+  if (gravado && !temVideo) {
+    const [drive, { data: pastaRows }, { data: videoRows }, { data: usados }] = await Promise.all([
+      pastaDrive()
+        .then(listarPasta)
+        .catch((e) => {
+          erroPasta = e instanceof Error ? e.message : String(e);
+          return [] as ArquivoDrive[];
+        }),
+      db().from("arquivos_pastas").select("*"),
+      db().from("arquivos").select("*").eq("status", "pronto").like("mime", "video/%").order("created_at", { ascending: false }).limit(300),
+      db().from("agenda_episodios").select("video_drive_id, video_arquivo_id").neq("status", "cancelado"),
+    ]);
+    const ja = new Set((usados ?? []).flatMap((u) => [u.video_drive_id, u.video_arquivo_id]).filter(Boolean) as string[]);
+    arquivos = drive.filter((a) => !ja.has(a.id));
+
+    const pastas = new Map(((pastaRows ?? []) as Pasta[]).map((x) => [x.id, x]));
+    const trilha = (id: string) => {
+      const nomes: string[] = [];
+      for (let x = pastas.get(id); x && nomes.length < 10; x = x.parent_id ? pastas.get(x.parent_id) : undefined) nomes.unshift(x.nome);
+      return nomes;
+    };
+    const norm = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+    const nomeQuadro = norm(t?.name ?? ep.quadro);
+    for (const a of (videoRows ?? []) as Arquivo[]) {
+      if (ja.has(a.id)) continue;
+      const caminho = trilha(a.pasta_id);
+      const item = { id: a.id, label: `${a.nome} · ${caminho.join(" / ")} · ${tamanhoLegivel(a.tamanho)}` };
+      if (caminho[0] && norm(caminho[0]) === nomeQuadro) centralDoQuadro.push(item);
+      else centralOutros.push(item);
     }
+  }
+  if (ep.video_arquivo_id) {
+    const { data } = await db().from("arquivos").select("pasta_id").eq("id", ep.video_arquivo_id).maybeSingle();
+    pastaDoVideo = (data?.pasta_id as string | undefined) ?? null;
   }
   const up = ep.yt_upload;
   const pct = up ? Math.floor((up.offset / up.total) * 100) : 0;
   const gb = (n: number | null) => (n ? `${(n / 1e9).toFixed(1)} GB` : "");
   const min = (s: number | null) => (s ? `${Math.floor(s / 60)} min` : "");
-  const b = ep.briefing;
   const live = youtubeUrl(ep);
   const ativo = ep.status === "solicitado" || ep.status === "confirmado";
   const handles = convidados.filter((c) => c.instagram).map((c) => `@${c.instagram}`);
   const st = STATUS_EP[ep.status];
+  const passou = new Date(ep.inicio) < new Date();
+  // Gravado cuja data passou sem o vídeo subir: não foi ao ar (mesmo se ficou marcado como gravado).
+  const naoFoiAoAr = passou && (ep.status === "confirmado" || ep.status === "realizado") && naoEstreou(ep);
+  // Vídeo que já estreou não muda de data (o YouTube o tiraria do ar).
+  const podeReagendar = ep.status !== "cancelado" && !(ep.yt_video_id && passou);
+  // Depois de reagendar, o que ainda mostra a data antiga ou precisa ser feito de novo.
+  const reag = !passou && ep.status !== "cancelado" ? eventos.find((e) => e.action === REAGENDOU) : undefined;
+  const postsVelhos = reag
+    ? eventos.find((e) => e.action === "deixou no perfil os posts com a data antiga" && e.created_at >= reag.created_at)
+    : undefined;
+  const pendReag: { texto: string; href?: string; links?: string[] }[] = [];
+  if (reag) {
+    if (!aprovada) pendReag.push({ texto: "Gere e escolha a arte com a data nova.", href: "#arte" });
+    else if (aprovada.created_at < reag.created_at)
+      pendReag.push({ texto: "A arte escolhida ainda mostra a data antiga: gere de novo e escolha a nova.", href: "#arte" });
+    if (ep.ig_status === "nenhum") {
+      pendReag.push({
+        texto: "Confira a legenda (a data foi trocada sozinha; “hoje” e “amanhã” não) e programe o Instagram de novo.",
+        href: "#instagram",
+      });
+    }
+    if (postsVelhos?.detail) {
+      pendReag.push({ texto: "Os posts com a data antiga continuam no perfil: apague pelo app.", links: postsVelhos.detail.split(" ") });
+    }
+    if (gravado && ep.yt_status === "nenhum" && ep.status === "confirmado") {
+      pendReag.push({ texto: "Envie o vídeo ao YouTube: ele fica agendado para estrear na data nova.", href: "#video" });
+    }
+  }
   const blocos = blocosDoEspelho(b, ep.roteiro).map((x, i) => ({ value: String(i), label: `Espelho ${i + 1}: ${x.titulo}`.slice(0, 60) }));
   const espelho = ep.espelho_token ? linkEspelho(ep.espelho_token) : null;
   const noEspelho = materiais.filter((m) => m.bloco != null).length;
@@ -178,6 +248,11 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
               </span>
             )}
             <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${st.cls}`}>{st.label}</span>
+            {gravado && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border border-red-500/40 bg-red-500/10 text-red-300">
+                ▶ Estreia (gravado)
+              </span>
+            )}
           </div>
           <h1 className="text-2xl font-bold text-white mt-2 capitalize">{quandoLongo(ep.inicio)}</h1>
           <p className="text-white/50 text-sm">
@@ -194,19 +269,44 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
             {ep.status === "confirmado" && new Date(ep.inicio) < new Date() && (
               <form action={realizadoAction}>
                 <input type="hidden" name="id" value={ep.id} />
-                <button className={btn2}>Marcar como gravado</button>
+                <button className={btn2}>{gravado ? "Marcar como exibido" : "Marcar como gravado"}</button>
               </form>
             )}
-            {ativo && (
-              <details className="relative">
-                <summary className={`${btn2} cursor-pointer list-none`}>Remarcar</summary>
-                <ProducaoForm action={remarcarAction} label="Salvar" pending="Salvando..." className="mt-2 flex flex-wrap gap-2 items-start" buttonClassName={btn2}>
+            {podeReagendar && (
+              <details className="relative" open={naoFoiAoAr}>
+                <summary className={`${btn2} cursor-pointer list-none`}>
+                  {ep.status === "realizado" ? "Não foi ao ar? Reagendar" : "Reagendar"}
+                </summary>
+                <ProducaoForm
+                  action={reagendarAction}
+                  label="Reagendar"
+                  pending="Reagendando..."
+                  okMessage="Reagendado. Veja abaixo o que falta refazer."
+                  className="mt-2 flex flex-wrap gap-2 items-start"
+                  buttonClassName={btn2}
+                >
                   <input type="hidden" name="id" value={ep.id} />
-                  <input type="date" name="data" required defaultValue={brtDate(ep.inicio)} className={input} />
+                  <input type="date" name="data" required defaultValue={passou ? undefined : brtDate(ep.inicio)} className={input} />
                   <input type="time" name="hora" required defaultValue={localInput(ep.inicio).slice(11)} className={input} />
-                  <input type="number" name="duracao" defaultValue={ep.duracao_min} min={15} step={15} className={`${input} w-20`} />
+                  <input type="number" name="duracao" defaultValue={ep.duracao_min} min={15} step={15} className={`${input} w-20`} title="Duração (min)" />
+                  <input name="motivo" placeholder="Motivo (ex.: pendências na arte)" maxLength={200} className={`${input} w-64`} />
                 </ProducaoForm>
+                <p className="text-white/30 text-xs mt-1 max-w-xl">
+                  Move o convite da agenda, a live e o vídeo agendado no YouTube, troca a data na legenda e nos textos e libera o
+                  Instagram para postar de novo. A arte tem a data desenhada: gere outra depois.
+                </p>
               </details>
+            )}
+            {podeAlternar && (
+              <ProducaoForm
+                action={gravadoAction}
+                label={gravado ? "Voltar para ao vivo" : "Já gravado? Vai ao ar como estreia"}
+                pending="Salvando..."
+                buttonClassName={btn2}
+              >
+                <input type="hidden" name="id" value={ep.id} />
+                <input type="hidden" name="gravado" value={gravado ? "0" : "1"} />
+              </ProducaoForm>
             )}
             {ativo && (
               <details>
@@ -226,6 +326,39 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
             )}
           </div>
         </div>
+
+        {naoFoiAoAr && (
+          <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200">
+            <strong className="text-red-300">Não foi ao ar.</strong> A data ({quandoLongo(ep.inicio)}) passou e o vídeo não
+            subiu ao YouTube{ep.status === "realizado" ? ", mas o episódio ficou marcado como gravado" : ""}. Use{" "}
+            <strong>Reagendar</strong> acima para escolher a nova data.
+          </div>
+        )}
+        {pendReag.length > 0 && reag && (
+          <div className="rounded-2xl border border-yellow-500/40 bg-yellow-500/10 p-4 text-sm text-yellow-100">
+            <p>
+              <strong className="text-yellow-300">Reagendado</strong>
+              {reag.detail && <span className="text-yellow-100/70"> ({reag.detail})</span>}. Falta refazer:
+            </p>
+            <ul className="mt-2 space-y-1 list-disc pl-5">
+              {pendReag.map((x) => (
+                <li key={x.texto}>
+                  {x.href ? <a href={x.href} className="underline hover:text-white">{x.texto}</a> : x.texto}
+                  {x.links
+                    ?.filter((u) => u.startsWith("http"))
+                    .map((u) => (
+                      <a key={u} href={u} target="_blank" className="ml-2 text-yellow-300 underline">ver post ↗</a>
+                    ))}
+                </li>
+              ))}
+            </ul>
+            <p className="text-yellow-100/50 text-xs mt-2">
+              O convite do Google Calendar{ep.yt_broadcast_id ? ", a live" : ""}
+              {ep.yt_video_id ? " e a estreia do vídeo" : ""} já foram para a data nova. Se a agenda da semana já tinha sido
+              postada, refaça em <a href="/admin/agenda/semana" className="underline">Agenda da semana</a>.
+            </p>
+          </div>
+        )}
 
         {/* ---- Convidados ---- */}
         <section className={card}>
@@ -380,7 +513,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                 const u = urls.get(m.path);
                 const quem = nomeAlvo(m.convidado_id, m.apresentador_id);
                 return (
-                  <div key={m.id} className={`text-xs rounded-lg p-2 border ${m.usar_na_arte ? "border-emerald-500/30" : "border-[#222]"}`}>
+                  <div key={m.id} className={`text-xs rounded-lg p-2 border ${m.usar_na_arte ? "border-emerald-500 ring-1 ring-emerald-500/40 bg-emerald-500/5" : "border-[#222]"}`}>
                     <a href={u} target="_blank" download className="block">
                       {m.mime.startsWith("image/") && u ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -394,7 +527,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                     <p className="text-white/40 truncate mt-1" title={m.nome}>
                       {quem ? `${quem} · ` : ""}{m.enviado_por === "convidado" ? "convidado" : m.enviado_por.split("@")[0]}
                     </p>
-                    <ProducaoForm action={materialAction} label="Salvar" pending="..." className="mt-1 space-y-1" buttonClassName="text-[11px] text-white/50 hover:text-white">
+                    <ProducaoForm action={materialAction} label="Salvar" pending="..." autoSave className="mt-1 space-y-1">
                       <input type="hidden" name="material" value={m.id} />
                       <input type="hidden" name="convidado" value={m.convidado_id ?? ""} />
                       <select name="tipo" defaultValue={m.tipo} className={`${input} w-full`}>
@@ -434,7 +567,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
         </section>
 
         {/* ---- Roteiro ---- */}
-        <section className={card}>
+        <section id="roteiro" className={`${card} scroll-mt-6`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-white font-bold">Roteiro do apresentador</h2>
             <ProducaoForm
@@ -759,33 +892,73 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
 
         {/* ---- Vídeo gravado (Drive → YouTube) ---- */}
         {gravado && (
-          <section className={card}>
+          <section id="video" className={`${card} scroll-mt-6`}>
             <h2 className="text-white font-bold">Vídeo gravado</h2>
             <p className="text-white/40 text-sm mt-1">
-              O episódio pronto fica no Drive. O hub tira frames dele para a arte, sobe o vídeo para o YouTube em
-              pedaços, direto do Drive e agendado para estrear em {quandoLongo(ep.inicio)}, e manda cortar no Contenta
-              depois da estreia.
+              O episódio pronto fica na central de arquivos ou no Drive. O hub tira frames dele para a arte, sobe o vídeo
+              para o YouTube em pedaços, direto do arquivo e agendado para estrear em {quandoLongo(ep.inicio)}, e manda
+              cortar no Contenta depois da estreia.
             </p>
-            {!ep.video_drive_id ? (
+            {roteiroAoVivo && (
+              <p className="text-yellow-300/80 text-xs mt-2">
+                O roteiro foi escrito para live (fala em “ao vivo”): <a href="#roteiro" className="underline">gere de novo</a> para
+                os textos falarem em estreia.
+              </p>
+            )}
+            {!temVideo && (
+              <p className="text-white/40 text-xs mt-2">
+                Ainda não subiu? Envie o arquivo na <a href="/admin/arquivos" className="text-gold-400 underline">central de arquivos</a>,
+                na pasta do quadro, e escolha aqui.
+              </p>
+            )}
+            {!temVideo ? (
               <ProducaoForm action={ligarVideoAction} label="Ligar vídeo" pending="Lendo o vídeo..." className="mt-4 flex flex-wrap items-start gap-2" buttonClassName={btn2}>
                 <input type="hidden" name="id" value={ep.id} />
-                {arquivos.length > 0 && (
-                  <select name="arquivo" defaultValue="" className={`${input} min-w-64`}>
-                    <option value="">Da pasta do Drive...</option>
-                    {arquivos.map((a) => (
-                      <option key={a.id} value={`${a.id}|${a.nome}`}>{a.nome}</option>
-                    ))}
+                {centralDoQuadro.length + centralOutros.length + arquivos.length > 0 ? (
+                  <select name="arquivo" defaultValue="" className={`${input} min-w-64 max-w-full`}>
+                    <option value="">Escolha o vídeo...</option>
+                    {centralDoQuadro.length > 0 && (
+                      <optgroup label={`Central de arquivos: ${t?.name ?? "pasta do quadro"}`}>
+                        {centralDoQuadro.map((a) => (
+                          <option key={a.id} value={`r2:${a.id}`}>{a.label}</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {centralOutros.length > 0 && (
+                      <optgroup label="Central de arquivos: outras pastas">
+                        {centralOutros.map((a) => (
+                          <option key={a.id} value={`r2:${a.id}`}>{a.label}</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {arquivos.length > 0 && (
+                      <optgroup label="Pasta do Drive">
+                        {arquivos.map((a) => (
+                          <option key={a.id} value={`${a.id}|${a.nome}`}>{a.nome}</option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
+                ) : (
+                  <p className="text-white/40 text-xs w-full">
+                    Nenhum vídeo livre na <a href="/admin/arquivos" className="underline">central de arquivos</a> nem na pasta do Drive.
+                  </p>
                 )}
                 <input name="link" placeholder="ou cole o link do arquivo no Drive" className={`${input} w-72`} />
-                {erroPasta && <p className="text-yellow-300/80 text-xs w-full">{erroPasta}</p>}
+                {erroPasta && <p className="text-yellow-300/80 text-xs w-full">Drive: {erroPasta}</p>}
               </ProducaoForm>
             ) : (
               <div className="mt-4 space-y-4 text-sm">
                 <p className="text-white/80">
-                  <a href={`https://drive.google.com/file/d/${ep.video_drive_id}/view`} target="_blank" className="text-gold-400 hover:underline">
-                    {ep.video_nome ?? ep.video_drive_id}
-                  </a>{" "}
+                  {ep.video_drive_id ? (
+                    <a href={`https://drive.google.com/file/d/${ep.video_drive_id}/view`} target="_blank" className="text-gold-400 hover:underline">
+                      {ep.video_nome ?? ep.video_drive_id}
+                    </a>
+                  ) : (
+                    <a href={pastaDoVideo ? `/admin/arquivos?pasta=${pastaDoVideo}` : "/admin/arquivos"} className="text-gold-400 hover:underline">
+                      {ep.video_nome ?? "Arquivo da central"}
+                    </a>
+                  )}{" "}
                   <span className="text-white/40">{[gb(ep.video_tamanho), min(ep.video_duracao_s)].filter(Boolean).join(" · ")}</span>
                 </p>
                 <ProducaoForm action={framesAction} label="Tirar frames para a arte" pending="Lendo o vídeo (~1 min)..." buttonClassName={btn2}>
@@ -860,7 +1033,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
         )}
 
         {/* ---- Artes ---- */}
-        <section className={card}>
+        <section id="arte" className={`${card} scroll-mt-6`}>
           <h2 className="text-white font-bold">Artes de divulgação</h2>
           <p className="text-white/40 text-sm mt-1">
             Feed 4:5 (post collab), 9:16 (Story, Reels e TikTok) e 16:9 (thumb da live), com o apresentador e o convidado.
@@ -869,6 +1042,21 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
             <strong className="text-white/60"> Recorte</strong>: a foto real recortada com o texto por cima, rosto 100%
             fiel. A arte escolhida aparece para o convidado baixar no link dele.
           </p>
+          {naArte.length > 0 ? (
+            <p className="text-xs text-white/50 mt-3">
+              <span className="text-emerald-400 font-semibold">Vai na arte:</span>{" "}
+              {naArte.map((m, i) => (
+                <span key={m.id}>
+                  {i > 0 && " · "}
+                  {m.nome}
+                  {m.tipo === "frame" && framesNaArte[0]?.id === m.id && framesNaArte.length > 1 ? " (base)" : ""}
+                </span>
+              ))}
+              {framesNaArte.length > 3 && <span className="text-yellow-300/80"> · só os 3 primeiros frames entram</span>}
+            </p>
+          ) : (
+            <p className="text-xs text-white/40 mt-3">Nenhum material marcado para a arte: entram as fotos dos convidados e apresentadores.</p>
+          )}
           <ProducaoForm
             action={gerarArteAction}
             label={artes.length ? "Gerar outra versão" : "Gerar artes"}
@@ -933,7 +1121,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
         </section>
 
         {/* ---- Instagram ---- */}
-        <section className={card}>
+        <section id="instagram" className={`${card} scroll-mt-6`}>
           <h2 className="text-white font-bold">Instagram</h2>
           {!ig ? (
             <p className="text-yellow-300 text-sm mt-2">
@@ -953,6 +1141,7 @@ export default async function EpisodioPage({ params }: { params: { id: string } 
                   )}
                   {ep.ig_status === "publicando" && <p className="text-sky-400">Publicando...</p>}
                   {ep.ig_status === "erro" && <p className="text-red-400 break-words">Erro: {ep.ig_erro}</p>}
+                  {ep.ig_status === "publicado" && ep.ig_erro && <p className="text-yellow-300 break-words">{ep.ig_erro}</p>}
                   {ep.ig_posts.map((p) => (
                     <p key={p.id} className="text-emerald-400">
                       ✓ {p.formato === "feed" ? "Feed" : "Story"} publicado{" "}

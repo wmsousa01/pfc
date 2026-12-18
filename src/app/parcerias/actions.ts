@@ -1,6 +1,6 @@
 "use server";
 
-import { gravarLead } from "@/lib/indicacoes-store";
+import { CUPOM_INVALIDO, MSG_CUPOM_INVALIDO, gravarLead } from "@/lib/indicacoes-store";
 
 export type LeadFormState = {
   ok: boolean;
@@ -43,8 +43,9 @@ export async function submitLead(
     whatsapp: digits,
     message: message?.slice(0, 1000) ?? null,
     source: "parcerias",
-  });
+  }, { cupom: String(formData.get("cupom") ?? "") });
 
+  if (error === CUPOM_INVALIDO) return { ok: false, error: MSG_CUPOM_INVALIDO };
   if (error) {
     return {
       ok: false,

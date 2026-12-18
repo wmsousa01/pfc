@@ -1,16 +1,14 @@
 import "server-only";
 import { randomUUID } from "crypto";
-import { isGeminiConfigured } from "@/lib/producao/gemini";
 import { themeOf } from "@/lib/producao/quadros";
 import { LOGO_PATH, download, signedUrls, upload } from "@/lib/producao/store";
-import { MetaError, igContainerStatus, igCreateImage, igPublish } from "@/lib/social/meta";
+import { MetaError, avisoCollab, igContainerStatus, igCreateImageComCollab, igPublish } from "@/lib/social/meta";
 import { activeConnection, revokeConnection } from "@/lib/social/store";
 import { logoDoQuadro, pessoasDaArte } from "./arte";
-import { chamada, diaCompleto, gerarCenaSemana, type CardSemana } from "./cena";
-import { imagemDe } from "./materiais";
+import { chamada, diaCompleto } from "./cena";
+import { montarArteSemana, type CardSemana } from "./semana-arte";
 import {
   addDays,
-  apresentadoresDoEpisodio,
   db,
   getArte,
   materiaisDe,
@@ -20,11 +18,12 @@ import {
   type Semana,
   type SemanaArte,
 } from "./store";
+import { ehGravado } from "./store";
 
 /**
  * Agenda da semana: uma arte 3:4 com todos os episódios confirmados de
  * segunda a domingo, um card por episódio, no padrão da arte que a equipe
- * fazia à mão. A referência de cada card é a arte aprovada do episódio.
+ * fazia à mão. Cada card leva a arte aprovada do episódio, montada sem IA.
  */
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 500);
@@ -73,35 +72,12 @@ export function legendaSemana(itens: ItemSemana[]): string {
 }
 
 export async function gerarArteSemana(segunda: string, primeiroHoje: boolean, actor: string): Promise<SemanaArte> {
-  if (!isGeminiConfigured()) throw new Error("A agenda da semana precisa do Gemini (GOOGLE_AI_API_KEY).");
   const itens = await episodiosDaSemana(segunda);
   if (itens.length === 0) throw new Error("Nenhum episódio confirmado nesta semana.");
 
-  const cards: CardSemana[] = [];
-  for (const { ep, convidados } of itens) {
-    const t = themeOf(ep.quadro);
-    const arte = ep.arte_id ? await getArte(ep.arte_id) : null;
-    const arteImg = arte ? await imagemDe(arte.feed_path) : null;
-    const hosts = await apresentadoresDoEpisodio(ep);
-    // Sem arte aprovada, as fotos e o logo do quadro entram direto.
-    const pessoas = arteImg ? [] : await pessoasDaArte(ep, convidados, await materiaisDe(ep.id));
-    const logo = arteImg ? null : await logoDoQuadro(ep.quadro);
-    const a = ep.briefing?.arte;
-    cards.push({
-      quadro: t,
-      inicio: ep.inicio,
-      arte: arteImg,
-      pessoas,
-      gravado: !!ep.video_drive_id,
-      logo: logo ? { buf: logo, mime: "image/png" } : null,
-      convidados: convidados.map((c) => ({ nome: c.nome, papel: c.cargo || "" })),
-      apresentadores: hosts.map((h) => h.nome),
-      headline: a?.l1 ? { l1: a.l1, l2: a.l2, ...(a.l3 ? { l3: a.l3 } : {}) } : { l1: (ep.tema ?? t.name).toUpperCase(), l2: "" },
-      topicos: a?.topicos ?? null,
-    });
-  }
+  const cards = await cardsDaSemana(itens);
   const logoPfc = await download(LOGO_PATH);
-  const jpeg = await gerarCenaSemana(cards, logoPfc ? { buf: logoPfc, mime: "image/png" } : null, primeiroHoje);
+  const jpeg = await montarArteSemana(cards, logoPfc, primeiroHoje);
 
   const id = randomUUID();
   const path = `agenda/semanas/${segunda}/${id}.jpg`;
@@ -116,6 +92,36 @@ export async function gerarArteSemana(segunda: string, primeiroHoje: boolean, ac
   const s = await getSemana(segunda);
   if (!s?.arte_id) await upsertSemana(segunda, { arte_id: id, ig_legenda: s?.ig_legenda ?? legendaSemana(itens) });
   return data as SemanaArte;
+}
+
+/** Um card por episódio, com a arte aprovada dele (ou uma foto de quem participa, sem ela). */
+export async function cardsDaSemana(itens: ItemSemana[]): Promise<CardSemana[]> {
+  const cards: CardSemana[] = [];
+  for (const { ep, convidados } of itens) {
+    const t = themeOf(ep.quadro);
+    const arteRow = ep.arte_id ? await getArte(ep.arte_id) : null;
+    const arte = arteRow ? await download(arteRow.feed_path) : null;
+    let foto: Buffer | null = null;
+    let logo: Buffer | null = null;
+    if (!arte) {
+      const pessoas = await pessoasDaArte(ep, convidados, await materiaisDe(ep.id));
+      const comFoto = pessoas.filter((p) => p.img && !p.marca);
+      foto = (comFoto.find((p) => !p.host) ?? comFoto[0])?.img?.buf ?? null;
+      if (!foto) logo = await logoDoQuadro(ep.quadro);
+    }
+    const a = ep.briefing?.arte;
+    cards.push({
+      quadro: t,
+      inicio: ep.inicio,
+      arte,
+      foto,
+      logo,
+      gravado: ehGravado(ep),
+      convidados: convidados.map((c) => c.nome),
+      headline: a?.l1 ? [a.l1, a.l2, a.l3].filter(Boolean).join(" ") : ep.tema ?? t.name,
+    });
+  }
+  return cards;
 }
 
 export async function escolherArteSemana(segunda: string, arteId: string): Promise<void> {
@@ -167,7 +173,10 @@ async function publicarSemana(segunda: string): Promise<void> {
     const collaborators = Array.from(
       new Set(itens.flatMap((i) => i.convidados.map((c) => c.instagram)).filter((v): v is string => !!v))
     ).slice(0, 3);
-    const container = await igCreateImage(conn.accountId, conn.token, url, { story: false, caption: s.ig_legenda ?? "", collaborators });
+    const { id: container, recusados } = await igCreateImageComCollab(conn.accountId, conn.token, url, {
+      caption: s.ig_legenda ?? "",
+      collaborators,
+    });
     for (let i = 0; i < 6; i++) {
       const st = await igContainerStatus(container, conn.token);
       if (st.code === "FINISHED") break;
@@ -175,7 +184,7 @@ async function publicarSemana(segunda: string): Promise<void> {
       await sleep(5_000);
     }
     const r = await igPublish(conn.accountId, conn.token, container);
-    await upsertSemana(segunda, { ig_status: "publicado", ig_post_url: r.url, ig_erro: null });
+    await upsertSemana(segunda, { ig_status: "publicado", ig_post_url: r.url, ig_erro: avisoCollab(recusados) });
   } catch (e) {
     if (e instanceof MetaError && e.tokenDead && conn) await revokeConnection(conn.id);
     await upsertSemana(segunda, { ig_status: "erro", ig_erro: msg(e) });

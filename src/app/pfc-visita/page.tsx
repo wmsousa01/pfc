@@ -27,13 +27,13 @@ export const metadata: Metadata = {
  * se apoia no que o cliente leva (um episódio sobre ele, para sempre no ar, e
  * os arquivos) e nos números do canal, nunca em audiência garantida.
  *
- * Preço definido em 10/2026: acima do pacote "Do Zero" de /cortes (R$ 1.390),
+ * Preço definido em 10/2026: acima do episódio avulso de /cortes (R$ 890),
  * porque além da produção externa a Visita sai no canal do PFC.
  */
 
 /**
- * Avulso parcela até 3x sem juros (líquido ~R$ 1.498, ainda acima do "Do
- * Zero"). O preço de cliente já é desconto: só à vista — ver lib/payment.
+ * Avulso parcela até 3x sem juros (líquido ~R$ 1.498, ainda acima do
+ * episódio avulso de /cortes). O preço de cliente já é desconto: só à vista — ver lib/payment.
  */
 /** Os números do canal (lib/channel-stats) se renovam de hora em hora. */
 export const revalidate = 3600;

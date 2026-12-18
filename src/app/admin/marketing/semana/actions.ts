@@ -1,12 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { exigir } from "@/lib/auth";
 import type { ActionState } from "@/app/admin/producao/actions";
 import { clearConfig, db, setConfig } from "@/lib/producao/store";
-import { CORTES_AUTO_PAUSA, IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
+import { CORTES_AUTO_PAUSA, FB_AUTO_PAUSA, IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
 import { cancelarNumeros, gerarNumeros, programarNumeros, salvarLegenda } from "@/lib/social/numeros-semana";
-import { IG_TESTES_POR_DIA, JANELA_HORAS, dentroDaJanela, isSegunda } from "@/lib/social/ritmo";
+import { IG_TESTES_POR_DIA, JANELA_HORAS, contaBloqueadaChave, dentroDaJanela, isSegunda } from "@/lib/social/ritmo";
 
 const refresh = () => {
   revalidatePath("/admin/marketing/semana");
@@ -23,7 +23,7 @@ function segundaDo(form: FormData): string {
 }
 
 export async function gerarNumerosAction(_prev: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+  await exigir("marketing.editar");
   try {
     await gerarNumeros(segundaDo(form), { manterLegenda: str(form, "manter") === "1" });
     refresh();
@@ -35,7 +35,7 @@ export async function gerarNumerosAction(_prev: ActionState, form: FormData): Pr
 
 /** Salva a legenda e, conforme `modo`, publica agora ou programa. */
 export async function programarNumerosAction(_prev: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+  await exigir("marketing.editar");
   try {
     const segunda = segundaDo(form);
     const legenda = str(form, "legenda").slice(0, 2200);
@@ -60,7 +60,7 @@ export async function programarNumerosAction(_prev: ActionState, form: FormData)
 }
 
 export async function cancelarNumerosAction(_prev: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+  await exigir("marketing.editar");
   try {
     await cancelarNumeros(segundaDo(form));
     refresh();
@@ -75,7 +75,7 @@ export async function cancelarNumerosAction(_prev: ActionState, form: FormData):
  * espalha no ritmo de ritmo.ts (até 4 testes por dia, das 10h às 22h).
  */
 export async function devolverTestesAction(_prev: ActionState): Promise<ActionState> {
-  await requireAdmin();
+  await exigir("marketing.editar");
   try {
     const { data, error } = await db()
       .from("social_posts")
@@ -106,14 +106,64 @@ export async function devolverTestesAction(_prev: ActionState): Promise<ActionSt
   }
 }
 
-/** Liga ou pausa o agendamento automático no YouTube ou (rede=instagram) no Instagram. */
+/** Liga ou pausa o agendamento automático no YouTube, no Instagram (rede=instagram) ou no Facebook (rede=facebook). */
 export async function youtubeAutoAction(_prev: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+  await exigir("marketing.editar");
   try {
     const rede = str(form, "rede");
-    const chave = rede === "instagram" ? IG_AUTO_PAUSA : rede === "youtube-cortes" ? CORTES_AUTO_PAUSA : YT_AUTO_PAUSA;
+    const chave =
+      rede === "instagram"
+        ? IG_AUTO_PAUSA
+        : rede === "facebook"
+          ? FB_AUTO_PAUSA
+          : rede === "youtube-cortes"
+            ? CORTES_AUTO_PAUSA
+            : YT_AUTO_PAUSA;
     if (str(form, "pausar") === "1") await setConfig(chave, "1");
     else await clearConfig(chave);
+    refresh();
+    return { ok: true, error: null };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * "Já confirmei": a conta da Meta foi liberada no app. Tira a trava da rede e
+ * põe de volta, para já, os posts que a trava tinha empurrado.
+ */
+export async function liberarContaAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await exigir("marketing.editar");
+  try {
+    const rede = str(form, "rede") === "instagram" ? "instagram" : "facebook";
+    await clearConfig(contaBloqueadaChave(rede));
+    const { error } = await db()
+      .from("social_posts")
+      .update({ scheduled_at: new Date(Date.now() + 60_000).toISOString(), updated_at: new Date().toISOString() })
+      .eq("platform", rede)
+      .eq("status", "agendado")
+      .like("error", "Conta travada pela Meta:%");
+    if (error) throw new Error(error.message);
+    refresh();
+    return { ok: true, error: null };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Arquiva (cancelado) os vídeos do Facebook que ficaram em erro. São cortes
+ * antigos: não vale republicar, e o número parado no aviso escondia o erro novo.
+ */
+export async function arquivarErrosFbAction(_prev: ActionState): Promise<ActionState> {
+  await exigir("marketing.editar");
+  try {
+    const { error } = await db()
+      .from("social_posts")
+      .update({ status: "cancelado", updated_at: new Date().toISOString() })
+      .eq("platform", "facebook")
+      .eq("status", "erro");
+    if (error) throw new Error(error.message);
     refresh();
     return { ok: true, error: null };
   } catch (e) {

@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import sharp, { type OverlayOptions } from "sharp";
 import { CAP, anton, fit, lineSvg, prepareLogo, seloSvg, textDefs } from "@/lib/producao/compose";
-import { ehFotoDePessoa, isGeminiConfigured, renderPlate } from "@/lib/producao/gemini";
+import { ehFotoDePessoa, isGeminiConfigured, localizarPessoas, renderPlate } from "@/lib/producao/gemini";
 import { matte } from "@/lib/producao/matte";
 import { isQuadroId, quadroLogoPath, themeOf, type QuadroTheme } from "@/lib/producao/quadros";
 import { LOGO_PATH, download, upload, type Headline } from "@/lib/producao/store";
@@ -22,6 +22,7 @@ import {
   type Episodio,
   type Material,
 } from "./store";
+import { ehGravado } from "./store";
 
 /**
  * Artes de divulgação do episódio. Dois modos: "ia" (o Gemini desenha a
@@ -350,14 +351,29 @@ export async function pessoasDaArte(ep: Episodio, convidados: Convidado[], mater
   }
   // Quadro sem apresentador cadastrado (PFC Visita): quem conduz aparece nos frames.
   if (!hosts.length && comFrames) out.push({ nome: "Apresentador", papel: "HOST", host: true, img: null, semNome: true });
+  const marcas: Convidado[] = [];
   for (const c of convidados.slice(0, 3)) {
-    const img = await imagemConvidado(c, materiais);
+    let img = await imagemConvidado(c, materiais);
+    // Sem foto de pessoa e com logo marcado para ele: o convidado é a marca (a foto do
+    // Instagram, que mostraria o escudo, expira). Sem isso ele virava mais uma pessoa a
+    // achar nos frames e o modelo punha alguém a mais na arte (Don Sanchez, 30/11).
+    const logo = img ? null : materiais.find((x) => x.tipo === "logo" && x.convidado_id === c.id && x.usar_na_arte);
+    if (logo) img = await imagemDe(logo.path);
     // Clube ou empresa: a "foto" é o escudo. Entra como logo, não como pessoa.
-    const marca = !!img && isGeminiConfigured() && !(await ehFotoDePessoa(img.buf, img.mime));
-    if (img || comFrames) out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img, ...(marca ? { marca } : {}) });
-    // Convidado que é a marca (pizzaria, loja): quem fala por ela está nos frames. Sem isso a
-    // arte ficava com 0 pessoas e o modelo inventava duas (D'Parma, 09/11).
-    if (marca && comFrames) out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img: null, semNome: true });
+    const marca = !!img && (!!logo || (isGeminiConfigured() && !(await ehFotoDePessoa(img.buf, img.mime))));
+    if (img || comFrames) {
+      out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img, ...(marca ? { marca } : {}), ...(logo && img ? { logoMaterialId: logo.id } : {}) });
+    }
+    if (marca) marcas.push(c);
+  }
+  // Convidado que é a marca (pizzaria, loja): quem fala por ela está nos frames. Sem isso a
+  // arte ficava com 0 pessoas e o modelo inventava duas (D'Parma, 09/11). Se o dono já é
+  // outro convidado (Don Sanchez + Giovani, 30/11), essa pessoa extra fazia o modelo pôr
+  // na arte uma terceira pessoa do frame, que não era convidada.
+  const temGente = out.some((p) => !p.host && !p.marca);
+  if (comFrames && marcas.length && !temGente) {
+    const c = marcas[0];
+    out.push({ nome: c.nome, papel: c.cargo || "CONVIDADO", host: false, img: null, semNome: true });
   }
   return out;
 }
@@ -372,25 +388,74 @@ async function framesDaArte(materiais: Material[]): Promise<Img[]> {
   return out;
 }
 
+/**
+ * Frames marcados para a arte = as pessoas saem deles. Cada pessoa com foto é
+ * procurada nos frames (gravação com várias câmeras tem um por pessoa) e o
+ * recorte dela no frame passa a ser a foto da arte; a do cadastro ou do
+ * Instagram só serve para reconhecê-la. Sem isso o frame virava só cenário e
+ * a arte saía com a foto do perfil (Papo Fit, 07/12: convidado de óculos
+ * escuros em vez do frame marcado). Quem não é achado fica com a foto que tem.
+ */
+export async function pessoasDosFrames(pessoas: PessoaCena[], frames: Img[]): Promise<{ pessoas: PessoaCena[]; achadas: number }> {
+  const alvo = pessoas.map((p, i) => ({ p, i })).filter(({ p }) => p.img && !p.marca);
+  if (!frames.length || !alvo.length || !isGeminiConfigured()) return { pessoas, achadas: 0 };
+  const jpegs = await Promise.all(frames.map((f) => sharp(f.buf).rotate().jpeg({ quality: 90 }).toBuffer()));
+  const locais = await localizarPessoas(
+    jpegs,
+    alvo.map(({ p }) => ({ nome: p.nome, foto: p.img!.buf, mime: p.img!.mime }))
+  ).catch((e) => {
+    console.warn("[arte] não achou as pessoas nos frames:", e);
+    return alvo.map(() => null);
+  });
+  const out = [...pessoas];
+  let achadas = 0;
+  for (let k = 0; k < alvo.length; k++) {
+    const loc = locais[k];
+    if (!loc) continue;
+    const frame = jpegs[loc.frame];
+    const meta = await sharp(frame).metadata();
+    const W = meta.width ?? 0;
+    const H = meta.height ?? 0;
+    const [y0, x0, y1, x1] = loc.box;
+    // Folga em volta da caixa para não cortar cabelo nem ombro.
+    const padX = ((x1 - x0) / 1000) * W * 0.12;
+    const padY = ((y1 - y0) / 1000) * H * 0.08;
+    const left = Math.max(0, Math.round((x0 / 1000) * W - padX));
+    const top = Math.max(0, Math.round((y0 / 1000) * H - padY));
+    const right = Math.min(W, Math.round((x1 / 1000) * W + padX));
+    const bottom = Math.min(H, Math.round((y1 / 1000) * H + padY));
+    if (right - left < 120 || bottom - top < 120) continue;
+    const buf = await sharp(frame).extract({ left, top, width: right - left, height: bottom - top }).jpeg({ quality: 92 }).toBuffer();
+    out[alvo[k].i] = { ...alvo[k].p, img: { buf, mime: "image/jpeg" }, doFrame: true };
+    achadas++;
+  }
+  return { pessoas: out, achadas };
+}
+
 /** Gera o conjunto nos três formatos e grava em agenda_artes. */
 export async function gerarArtes(ep: Episodio, convidados: Convidado[], h: Headline, actor: string, opts: OpcoesArte): Promise<Arte> {
   const t = themeOf(ep.quadro);
   const lista = convidados.slice(0, 3);
   const materiais = await materiaisDe(ep.id);
-  const [pessoas, logoRaw] = await Promise.all([pessoasDaArte(ep, lista, materiais), logoDoQuadro(ep.quadro)]);
+  const [pessoasBase, logoRaw, frames] = await Promise.all([pessoasDaArte(ep, lista, materiais), logoDoQuadro(ep.quadro), framesDaArte(materiais)]);
+  // Com alguém sem foto, o frame vira a foto base (cena.ts) e nada muda aqui.
+  const todosComFoto = pessoasBase.every((p) => p.marca || p.img);
+  const { pessoas, achadas } = todosComFoto ? await pessoasDosFrames(pessoasBase, frames) : { pessoas: pessoasBase, achadas: 0 };
 
   let out: { feed: Buffer; story: Buffer; thumb: Buffer };
   if (opts.modo === "ia") {
     if (!isGeminiConfigured()) throw new Error("A arte por IA precisa do Gemini (GOOGLE_AI_API_KEY).");
     const refs: RefCena[] = [];
-    for (const m of materiais.filter((x) => (x.tipo === "logo" || x.tipo === "referencia") && x.usar_na_arte).slice(0, 4)) {
+    const jaNaArte = new Set(pessoas.map((p) => p.logoMaterialId).filter(Boolean));
+    for (const m of materiais.filter((x) => (x.tipo === "logo" || x.tipo === "referencia") && x.usar_na_arte && !jaNaArte.has(x.id)).slice(0, 4)) {
       const img = await imagemDe(m.path);
       if (img) refs.push({ legenda: m.tipo === "logo" ? `logo enviado pelo convidado (${m.nome}) — pode aparecer pequeno, perto do nome dele` : `referência enviada para o cenário (${m.nome})`, img });
     }
     const a = ep.briefing?.arte;
     out = await gerarCenas({
-      frames: await framesDaArte(materiais),
-      gravado: !!ep.video_drive_id,
+      // Pessoas já recortadas dos frames: o frame inteiro de novo fazia o modelo misturar gente.
+      frames: achadas ? [] : frames,
+      gravado: ehGravado(ep),
       quadro: t,
       inicio: ep.inicio,
       hoje: opts.hoje,

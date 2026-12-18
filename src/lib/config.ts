@@ -215,6 +215,26 @@ export const quadros: Quadro[] = [
       { nome: "Crossfit e Hyrox", status: "disponivel" },
     ],
   },
+  {
+    slug: "pfc-papo-fit",
+    name: "PFC Papo Fit",
+    emoji: "💪",
+    format: "Saúde e performance",
+    // TODO: confirmar apresentador e dia de gravação com a produção.
+    host: "Profissionais de saúde e do esporte convidados",
+    description:
+      "Conversas que movimentam: nutrição, fisioterapia, treino, longevidade e ciência do esporte, com quem entende do assunto. Para quem nunca treinou e para quem compete — sem promessa milagrosa e sem culto à estética.",
+    episodes: [
+      "Treinar sem sentir dor?",
+      "O que acontece com seu corpo durante a corrida?",
+      "Nunca treinou? Por onde começar?",
+    ],
+    sponsorProfile:
+      "Clínicas de fisioterapia e nutrição, academias e estúdios, farmácias e suplementos, planos de saúde, laboratórios, ortopedia, lojas de artigos esportivos.",
+    accent: "papofit",
+    isNew: true,
+    cota: { status: "disponivel" },
+  },
 ];
 
 /**
