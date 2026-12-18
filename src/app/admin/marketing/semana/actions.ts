@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import type { ActionState } from "@/app/admin/producao/actions";
 import { clearConfig, db, setConfig } from "@/lib/producao/store";
-import { IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
+import { CORTES_AUTO_PAUSA, IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
 import { cancelarNumeros, gerarNumeros, programarNumeros, salvarLegenda } from "@/lib/social/numeros-semana";
 import { IG_TESTES_POR_DIA, JANELA_HORAS, dentroDaJanela, isSegunda } from "@/lib/social/ritmo";
 
@@ -110,7 +110,8 @@ export async function devolverTestesAction(_prev: ActionState): Promise<ActionSt
 export async function youtubeAutoAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   await requireAdmin();
   try {
-    const chave = str(form, "rede") === "instagram" ? IG_AUTO_PAUSA : YT_AUTO_PAUSA;
+    const rede = str(form, "rede");
+    const chave = rede === "instagram" ? IG_AUTO_PAUSA : rede === "youtube-cortes" ? CORTES_AUTO_PAUSA : YT_AUTO_PAUSA;
     if (str(form, "pausar") === "1") await setConfig(chave, "1");
     else await clearConfig(chave);
     refresh();

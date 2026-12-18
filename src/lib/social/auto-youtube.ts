@@ -3,8 +3,9 @@ import { listJobCuts, isContentaConfigured, type ContentaCut } from "@/lib/produ
 import { TEXT_MODEL, generate, isGeminiConfigured } from "@/lib/producao/gemini";
 import { refreshCuttingLives, type ProducaoLive } from "@/lib/producao/lives";
 import { db, getConfig, setConfig } from "@/lib/producao/store";
-import { defaultCaption, instagramCaption } from "./caption";
-import { IG_MAX_SEGUNDOS, IG_TESTES_POR_DIA, RITMO } from "./ritmo";
+import { connectedChannel } from "@/lib/producao/youtube-api";
+import { defaultCaption, instagramCaption, nacionalCaption } from "./caption";
+import { IG_MAX_SEGUNDOS, IG_TESTES_POR_DIA, RITMO, YT_POR_DIA } from "./ritmo";
 import type { Platform } from "./store";
 
 /**
@@ -41,6 +42,23 @@ export const AUTO_POR_LIVE = 5;
 export const HORARIOS = [10, 13, 16, 19].slice(0, RITMO.youtube.porDia);
 const FOLGA_MS = 40 * 60_000;
 
+/**
+ * Canal de cortes (21/11/2026). Conectado em /admin/producao/config, ele recebe
+ * os Shorts de alcance nacional e o principal fica com os da região (ranquear
+ * marca quais são). Pausa e marco inicial próprios: lives anteriores à conexão
+ * não vão para o canal novo.
+ */
+export const CORTES_AUTO_PAUSA = "yt_cortes_auto_pausado";
+const CORTES_AUTO_DESDE = "yt_cortes_auto_desde";
+export const HORARIOS_CORTES = [10, 14, 18].slice(0, YT_POR_DIA.cortes);
+export const HORARIOS_PRINCIPAL_COM_CORTES = [12, 19].slice(0, YT_POR_DIA.principalComCortes);
+/** Cortes da região por live no principal. Live sem assunto local não manda nenhum. */
+export const AUTO_POR_LIVE_LOCAL = 3;
+
+export async function isCortesAutoPaused(): Promise<boolean> {
+  return (await getConfig(CORTES_AUTO_PAUSA)) === "1";
+}
+
 const BRT_MS = 3 * 3_600_000;
 const DIA = 86_400_000;
 const meiaNoiteBrt = (t: number) => Math.floor((t - BRT_MS) / DIA) * DIA + BRT_MS;
@@ -67,27 +85,48 @@ export async function isInstagramAutoPaused(): Promise<boolean> {
 const serveInstagram = (c: ContentaCut, outputFormat: string | null) =>
   outputFormat !== "landscape" && isShort(c) && (c.durationSec == null || c.durationSec <= IG_MAX_SEGUNDOS);
 
+type Ranking = {
+  /** Do mais para o menos promissor. */
+  ordem: ContentaCut[];
+  /**
+   * Cortes de interesse da região (canal principal). Só é preenchido quando o
+   * canal de cortes está ativo; vazio, tudo segue para o principal como antes.
+   */
+  locais: Set<ContentaCut>;
+};
+
 /**
  * Ordena os cortes do melhor para o pior, pelo que a auditoria do canal
- * mostrou que performa. Sem Gemini, ou se ele falhar, fica a ordem do Contenta.
+ * mostrou que performa. Com `separar`, também marca quais são da região.
+ * Sem Gemini, ou se ele falhar, fica a ordem do Contenta e nenhum corte local
+ * (o principal não recebe nada dessa live, em vez de receber corte nacional).
  */
-async function ranquear(cuts: ContentaCut[], liveTitle: string): Promise<ContentaCut[]> {
-  if (!isGeminiConfigured() || cuts.length <= 1) return cuts;
+async function ranquear(cuts: ContentaCut[], liveTitle: string, separar: boolean): Promise<Ranking> {
+  const vazio: Ranking = { ordem: cuts, locais: new Set() };
+  if (!isGeminiConfigured() || (cuts.length <= 1 && !separar)) return vazio;
   const lista = cuts
     .map((c, i) => `${i}. [${c.durationSec ?? "?"}s] ${c.title ?? "(sem título)"} — ${(c.description ?? "").slice(0, 300)}`)
     .join("\n");
+  const local = separar
+    ? `
+
+Além da ordem, liste em "locais" os índices dos cortes de interesse da REGIÃO (Mogi Guaçu, Mogi Mirim e cidades vizinhas): falam de time, campeonato, empresa, evento, lugar, pessoa conhecida ou problema da cidade, ou o convidado conta a própria história na região.
+Esses vão para o canal principal, que é local (lá o público da região assiste às lives e aos shorts de gente que ele conhece). Os outros vão para um canal de cortes nacional.
+Corte de assunto geral (comportamento, saúde, humor, futebol profissional) NÃO é local, mesmo que o convidado seja da região.`
+    : "";
   const prompt = `Você escolhe quais cortes do podcast "Papo Fora da Caixa" (Mogi Guaçu, SP) vão para o YouTube Shorts.
 Episódio: ${liveTitle}
 
 O que o Analytics do canal mostra (90 dias até 14/11/2026):
 - viralizam: futebol, nostalgia dos anos 80/90, humor e memes, situações locais com humor, frase forte ou polêmica de quem fala, comportamento e emoção (filhos, medo, dinheiro)
 - performam mal: explicação técnica, assunto institucional de empresa, conselho genérico, corte que só faz sentido com o contexto do episódio
-- o público é nacional, 25–44 anos, maioria homens: o corte precisa se sustentar sozinho para quem nunca viu o programa
+- o público dos Shorts é nacional, 25–44 anos, maioria homens: o corte precisa se sustentar sozinho para quem nunca viu o programa
+- na auditoria de 21/11/2026, as lives mais vistas foram de futebol amador da região (Trem FC, LA12, Brais FC, Paulista)
 
 Cortes:
 ${lista}
 
-Ordene TODOS os cortes do mais para o menos promissor como Short. Responda só com os índices.`;
+Ordene TODOS os cortes do mais para o menos promissor como Short. Responda só com os índices.${local}`;
   try {
     const json = await generate(TEXT_MODEL, {
       contents: [{ parts: [{ text: prompt }] }],
@@ -95,38 +134,52 @@ Ordene TODOS os cortes do mais para o menos promissor como Short. Responda só c
         responseMimeType: "application/json",
         responseSchema: {
           type: "OBJECT",
-          properties: { ordem: { type: "ARRAY", items: { type: "INTEGER" } } },
-          required: ["ordem"],
+          properties: {
+            ordem: { type: "ARRAY", items: { type: "INTEGER" } },
+            ...(separar ? { locais: { type: "ARRAY", items: { type: "INTEGER" } } } : {}),
+          },
+          required: separar ? ["ordem", "locais"] : ["ordem"],
         },
       },
     });
-    const { ordem } = JSON.parse(json.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}") as { ordem?: number[] };
+    const r = JSON.parse(json.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}") as {
+      ordem?: number[];
+      locais?: number[];
+    };
     const vistos = new Set<number>();
-    const out: ContentaCut[] = [];
-    for (const i of ordem ?? []) {
+    const ordem: ContentaCut[] = [];
+    for (const i of r.ordem ?? []) {
       if (Number.isInteger(i) && cuts[i] && !vistos.has(i)) {
         vistos.add(i);
-        out.push(cuts[i]);
+        ordem.push(cuts[i]);
       }
     }
     // O que o modelo esqueceu vai para o fim, na ordem do Contenta.
-    cuts.forEach((c, i) => !vistos.has(i) && out.push(c));
-    return out;
+    cuts.forEach((c, i) => !vistos.has(i) && ordem.push(c));
+    const locais = new Set((r.locais ?? []).filter((i) => Number.isInteger(i) && cuts[i]).map((i) => cuts[i]));
+    return { ordem, locais };
   } catch (e) {
     console.warn("[yt-auto] ranking:", e);
-    return cuts;
+    return vazio;
   }
 }
 
-/** Os próximos `n` horários livres da rede a partir de agora. */
-async function proximosHorarios(platform: Platform, horarios: number[], n: number): Promise<Date[]> {
+/** Os próximos `n` horários livres da rede (e do canal, no YouTube) a partir de agora. */
+async function proximosHorarios(
+  platform: Platform,
+  horarios: number[],
+  n: number,
+  canal: "cortes" | null = null
+): Promise<Date[]> {
   const agora = Date.now();
-  const { data } = await db()
+  let q = db()
     .from("social_posts")
     .select("scheduled_at")
     .eq("platform", platform)
     .in("status", ["agendado", "publicando", "processando", "publicado"])
     .gte("scheduled_at", new Date(agora - DIA).toISOString());
+  if (platform === "youtube") q = canal ? q.eq("canal", canal) : q.is("canal", null);
+  const { data } = await q;
   const ocupados = (data ?? []).map((r) => Date.parse(r.scheduled_at as string));
   const out: Date[] = [];
   const minimo = agora + 15 * 60_000;
@@ -145,17 +198,22 @@ async function proximosHorarios(platform: Platform, horarios: number[], n: numbe
 }
 
 type Rede = {
+  /** Chave do resultado: "youtube", "youtube-cortes" ou "instagram". */
+  id: "youtube" | "youtube-cortes" | "instagram";
   platform: "youtube" | "instagram";
+  /** YouTube: canal de destino (null = principal). */
+  canal: "cortes" | null;
   /** Marco inicial (ISO): lives disparadas antes dele não entram. */
   desde: string;
   horarios: number[];
-  serve: (c: ContentaCut, outputFormat: string | null) => boolean;
+  porLive: number;
+  serve: (c: ContentaCut, outputFormat: string | null, rk: Ranking) => boolean;
   caption: (c: ContentaCut) => string;
   trial: boolean;
 };
 
 export type AutoYoutubeResult =
-  | { live: string; agendados: Partial<Record<Rede["platform"], number>>; ranking: string[] }
+  | { live: string; agendados: Partial<Record<Rede["id"], number>>; ranking: string[] }
   | string;
 
 /** Marco inicial da rede, gravado na primeira rodada para não postar o arquivo. */
@@ -173,35 +231,64 @@ async function desdeDe(chave: string, agora: number): Promise<string> {
  */
 export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
   if (!isContentaConfigured()) return "sem Contenta";
-  const [ytPausado, igPausado] = await Promise.all([isYoutubeAutoPaused(), isInstagramAutoPaused()]);
-  if (ytPausado && igPausado) return "pausado";
+  const [ytPausado, igPausado, cortesPausado, canalCortes] = await Promise.all([
+    isYoutubeAutoPaused(),
+    isInstagramAutoPaused(),
+    isCortesAutoPaused(),
+    connectedChannel("cortes").catch(() => null),
+  ]);
+  const cortesAtivo = !!canalCortes && !cortesPausado;
+  if (ytPausado && igPausado && !cortesAtivo) return "pausado";
 
   const agora = Date.now();
   const ultima = await getConfig(YT_AUTO_ULTIMA);
   if (ultima && agora - Date.parse(ultima) < INTERVALO_MS) return "aguardando";
   await setConfig(YT_AUTO_ULTIMA, new Date(agora).toISOString());
 
+  // Com o canal de cortes conectado (mesmo pausado), o principal fica só com os
+  // cortes da região: o nacional não volta para o principal durante a pausa.
+  const separar = !!canalCortes;
   const redes: Rede[] = [];
   if (!ytPausado) {
     redes.push({
+      id: "youtube",
       platform: "youtube",
+      canal: null,
       desde: await desdeDe(YT_AUTO_DESDE, agora),
-      horarios: HORARIOS,
-      serve: isShort,
+      horarios: separar ? HORARIOS_PRINCIPAL_COM_CORTES : HORARIOS,
+      porLive: separar ? AUTO_POR_LIVE_LOCAL : AUTO_POR_LIVE,
+      serve: separar ? (c, _f, rk) => isShort(c) && rk.locais.has(c) : (c) => isShort(c),
       caption: defaultCaption,
+      trial: false,
+    });
+  }
+  if (cortesAtivo) {
+    redes.push({
+      id: "youtube-cortes",
+      platform: "youtube",
+      canal: "cortes",
+      desde: await desdeDe(CORTES_AUTO_DESDE, agora),
+      horarios: HORARIOS_CORTES,
+      porLive: AUTO_POR_LIVE,
+      serve: (c, _f, rk) => isShort(c) && !rk.locais.has(c),
+      caption: nacionalCaption,
       trial: false,
     });
   }
   if (!igPausado) {
     redes.push({
+      id: "instagram",
       platform: "instagram",
+      canal: null,
       desde: await desdeDe(IG_AUTO_DESDE, agora),
       horarios: HORARIOS_IG,
+      porLive: AUTO_POR_LIVE,
       serve: serveInstagram,
       caption: instagramCaption,
       trial: true,
     });
   }
+  if (redes.length === 0) return "pausado";
   const desde = redes.map((r) => r.desde).sort()[0];
 
   // Sem isso, um job pronto no Contenta só vira "done" quando alguém abre o painel.
@@ -225,31 +312,48 @@ export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
     const pendentes: Rede[] = [];
     for (const r of redes) {
       if (disparada < Date.parse(r.desde)) continue;
-      const { count } = await db()
+      let q = db()
         .from("social_posts")
         .select("id", { count: "exact", head: true })
         .eq("platform", r.platform)
         .eq("contenta_job_id", job.jobId);
+      if (r.platform === "youtube") q = r.canal ? q.eq("canal", r.canal) : q.is("canal", null);
+      const { count } = await q;
       if ((count ?? 0) === 0) pendentes.push(r);
     }
     if (pendentes.length === 0) continue;
 
     const { items, outputFormat } = await listJobCuts(job.jobId);
-    const cuts = items.filter((c) => pendentes.some((r) => r.serve(c, outputFormat)));
+    // Antes do ranking, só a forma do corte decide (todo corte é candidato a algum canal).
+    const cuts = items.filter((c) => isShort(c) || serveInstagram(c, outputFormat));
     if (cuts.length === 0) continue;
-    const ranking = await ranquear(cuts, live.title);
+    const rk = await ranquear(cuts, live.title, separar);
 
-    const agendados: Partial<Record<Rede["platform"], number>> = {};
+    // Corte que já saiu (ou está agendado) num canal do YouTube não vai para o outro.
+    const { data: jaNoYoutube } = await db()
+      .from("social_posts")
+      .select("cut_file")
+      .eq("platform", "youtube")
+      .eq("contenta_job_id", job.jobId)
+      .neq("status", "cancelado");
+    const usados = new Set((jaNoYoutube ?? []).map((x) => x.cut_file as string));
+
+    const agendados: Partial<Record<Rede["id"], number>> = {};
     for (const r of pendentes) {
-      const escolhidos = ranking.filter((c) => r.serve(c, outputFormat)).slice(0, AUTO_POR_LIVE);
-      const horarios = await proximosHorarios(r.platform, r.horarios, escolhidos.length);
+      const escolhidos = rk.ordem
+        .filter((c) => r.serve(c, outputFormat, rk))
+        .filter((c) => r.platform !== "youtube" || !usados.has(c.file))
+        .slice(0, r.porLive);
+      const horarios = await proximosHorarios(r.platform, r.horarios, escolhidos.length, r.canal);
       let n = 0;
       for (let i = 0; i < escolhidos.length; i++) {
         const cut = escolhidos[i];
         const at = horarios[i];
         if (!at) break;
+        if (r.platform === "youtube") usados.add(cut.file);
         const { error } = await db().from("social_posts").insert({
           platform: r.platform,
+          canal: r.canal,
           contenta_job_id: job.jobId,
           cut_file: cut.file,
           video_url: cut.url,
@@ -265,9 +369,13 @@ export async function runYoutubeAuto(): Promise<AutoYoutubeResult> {
         if (!error) n++;
         else if (error.code !== "23505") throw new Error(error.message);
       }
-      agendados[r.platform] = n;
+      agendados[r.id] = n;
     }
-    return { live: live.title, agendados, ranking: ranking.slice(0, AUTO_POR_LIVE).map((c) => c.title ?? c.file) };
+    return {
+      live: live.title,
+      agendados,
+      ranking: rk.ordem.slice(0, AUTO_POR_LIVE).map((c) => `${rk.locais.has(c) ? "[local] " : ""}${c.title ?? c.file}`),
+    };
   }
   return "nada novo";
 }

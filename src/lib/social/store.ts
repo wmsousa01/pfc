@@ -37,6 +37,8 @@ export type SocialPost = {
   connection_id: number | null;
   /** Perfil extra de destino (social_connections.id); null = conta principal. */
   perfil_id: number | null;
+  /** YouTube: "cortes" = canal de cortes; null = canal principal (migração 038). */
+  canal: "cortes" | null;
   contenta_job_id: string;
   cut_file: string;
   video_url: string;

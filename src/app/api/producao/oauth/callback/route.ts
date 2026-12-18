@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/auth";
-import { connectChannel } from "@/lib/producao/youtube-api";
+import { connectChannel, isCanal } from "@/lib/producao/youtube-api";
 
 export const dynamic = "force-dynamic";
 
@@ -15,8 +15,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(back);
   }
 
+  // State antigo (sem sufixo) é do principal.
+  const sufixo = state.split(".")[1];
+  const canal = isCanal(sufixo) ? sufixo : "principal";
   try {
-    const channel = await connectChannel(code, `${req.nextUrl.origin}/api/producao/oauth/callback`);
+    const channel = await connectChannel(code, `${req.nextUrl.origin}/api/producao/oauth/callback`, canal);
     back.searchParams.set("ok", channel);
   } catch (e) {
     back.searchParams.set("erro", e instanceof Error ? e.message : "Falha ao conectar.");

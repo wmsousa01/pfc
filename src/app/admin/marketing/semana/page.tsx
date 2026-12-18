@@ -29,7 +29,18 @@ import {
   type LinhaSemana,
 } from "@/lib/social/ritmo";
 import { PLATFORMS, type SocialPost } from "@/lib/social/store";
-import { AUTO_POR_LIVE, HORARIOS, HORARIOS_IG, isInstagramAutoPaused, isYoutubeAutoPaused } from "@/lib/social/auto-youtube";
+import {
+  AUTO_POR_LIVE,
+  AUTO_POR_LIVE_LOCAL,
+  HORARIOS,
+  HORARIOS_CORTES,
+  HORARIOS_IG,
+  HORARIOS_PRINCIPAL_COM_CORTES,
+  isCortesAutoPaused,
+  isInstagramAutoPaused,
+  isYoutubeAutoPaused,
+} from "@/lib/social/auto-youtube";
+import { connectedChannel } from "@/lib/producao/youtube-api";
 import {
   cancelarNumerosAction,
   devolverTestesAction,
@@ -111,9 +122,11 @@ export default async function SemanaPage({ searchParams }: { searchParams: { s?:
     getConfig(IG_TESTES_BLOQUEIO).catch(() => null),
     getEstado(segunda).catch(() => null),
   ]);
-  const [ytAutoPausado, igAutoPausado] = await Promise.all([
+  const [ytAutoPausado, igAutoPausado, cortesAutoPausado, canalCortes] = await Promise.all([
     isYoutubeAutoPaused().catch(() => false),
     isInstagramAutoPaused().catch(() => false),
+    isCortesAutoPaused().catch(() => false),
+    connectedChannel("cortes").catch(() => null),
   ]);
   const posts = [...((pubRes.data ?? []) as Post[]), ...((abertosRes.data ?? []) as Post[])];
   const futuros = (futurosRes.data ?? []) as { platform: string }[];
@@ -253,6 +266,11 @@ export default async function SemanaPage({ searchParams }: { searchParams: { s?:
       <>
         O agendamento automático do YouTube está <b>pausado</b>. Os cortes das lives novas só vão para o canal se forem programados à mão.
       </>
+    ) : canalCortes ? (
+      <>
+        <b>YouTube automático (canal principal):</b> só os cortes que a IA marca como da região, até {AUTO_POR_LIVE_LOCAL} por
+        live, às {HORARIOS_PRINCIPAL_COM_CORTES.map((h) => `${h}h`).join(", ")}. Os de alcance nacional vão para o canal de cortes.
+      </>
     ) : (
       <>
         <b>YouTube automático:</b> quando os shorts de uma live ficam prontos, a IA escolhe os {AUTO_POR_LIVE} melhores e eles entram
@@ -271,6 +289,34 @@ export default async function SemanaPage({ searchParams }: { searchParams: { s?:
       </ProducaoForm>
     ),
   });
+  if (canalCortes) {
+    alertas.push({
+      cor: cortesAutoPausado ? "yellow" : "violet",
+      texto: cortesAutoPausado ? (
+        <>
+          O canal de cortes (<b>{canalCortes.title}</b>) está <b>pausado</b>. Os cortes nacionais das lives novas não vão para
+          nenhum canal até ele voltar.
+        </>
+      ) : (
+        <>
+          <b>Canal de cortes ({canalCortes.title}):</b> os {AUTO_POR_LIVE} melhores cortes de alcance nacional de cada live, às{" "}
+          {HORARIOS_CORTES.map((h) => `${h}h`).join(", ")}. O mesmo corte nunca sai nos dois canais.
+        </>
+      ),
+      acao: (
+        <ProducaoForm
+          action={youtubeAutoAction}
+          label={cortesAutoPausado ? "Retomar" : "Pausar"}
+          pending="Salvando…"
+          okMessage="Salvo."
+          buttonClassName={btnAuto}
+        >
+          <input type="hidden" name="rede" value="youtube-cortes" />
+          {!cortesAutoPausado && <input type="hidden" name="pausar" value="1" />}
+        </ProducaoForm>
+      ),
+    });
+  }
   alertas.push({
     cor: igAutoPausado ? "yellow" : "violet",
     texto: igAutoPausado ? (

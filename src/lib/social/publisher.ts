@@ -10,7 +10,7 @@ import {
   igPublishingUsage,
   igReelInsights,
 } from "./meta";
-import { IG_TESTES_BLOQUEIO, IG_TESTES_POR_DIA, METRICAS_DIAS, RITMO, dentroDaJanela } from "./ritmo";
+import { IG_TESTES_BLOQUEIO, IG_TESTES_POR_DIA, METRICAS_DIAS, RITMO, dentroDaJanela, ytPorDia } from "./ritmo";
 import { activeConnection, connectionById, revokeConnection, updatePost, type Platform, type SocialPost } from "./store";
 import { youtubeShortMeta } from "./youtube-meta";
 
@@ -102,11 +102,15 @@ async function finishReel(p: SocialPost, waitMs: number): Promise<boolean> {
 async function publishOne(p: SocialPost): Promise<void> {
   switch (p.platform) {
     case "youtube": {
-      if (!(await connectedChannel())) throw new Error("Canal do YouTube não conectado (/admin/producao/config).");
+      const canal = p.canal ?? "principal";
+      // Canal de cortes desconectado: o post falha em vez de cair no principal.
+      if (!(await connectedChannel(canal))) {
+        throw new Error(`Canal do YouTube (${canal}) não conectado (/admin/producao/config).`);
+      }
       const yt = await youtubeShortMeta(p);
       // Grava o título que de fato saiu, para a fila mostrar o mesmo que o canal.
       if (yt.title !== p.title) await updatePost(p.id, { title: yt.title });
-      const id = await uploadVideo(await download(p.video_url), yt);
+      const id = await uploadVideo(await download(p.video_url), yt, canal);
       await published(p, id, `https://youtube.com/shorts/${id}`);
       return;
     }
@@ -175,16 +179,26 @@ const TRIAL_LIMIT = /maximum number of trial reels/i;
  * pela janela (10h–22h), pelo teto por 24h e pelo intervalo da rede (ritmo.ts).
  * No Instagram, os testes têm teto próprio e param enquanto durar o bloqueio.
  * Cada perfil (principal ou extra) tem o seu ritmo: as contas não dividem o teto.
+ * No YouTube, idem para cada canal (principal e cortes, ritmo.ts ytPorDia).
  */
-async function proximoHorario(platform: Platform, trial: boolean, perfilId: number | null): Promise<Date | null> {
+async function proximoHorario(
+  platform: Platform,
+  trial: boolean,
+  perfilId: number | null,
+  yt: { canal: "cortes" | null; cortesConectado: boolean } = { canal: null, cortesConectado: false }
+): Promise<Date | null> {
   const day = 86_400_000;
   const now = Date.now();
-  const r = RITMO[platform];
+  const r =
+    platform === "youtube"
+      ? { ...RITMO.youtube, porDia: ytPorDia(yt.canal ?? "principal", yt.cortesConectado) }
+      : RITMO[platform];
   let q = db()
     .from("social_posts")
     .select("published_at, updated_at, trial")
     .eq("platform", platform);
   q = perfilId ? q.eq("perfil_id", perfilId) : q.is("perfil_id", null);
+  if (platform === "youtube") q = yt.canal ? q.eq("canal", yt.canal) : q.is("canal", null);
   const { data } = await q.or(`status.eq.processando,and(status.eq.publicado,published_at.gte.${new Date(now - day).toISOString()})`);
   const rows = (data ?? []).map((x) => ({ t: new Date(x.published_at ?? x.updated_at).getTime(), trial: !!x.trial }));
   const times = rows.map((x) => x.t).sort((a, b) => a - b);
@@ -295,15 +309,21 @@ export async function runSocialQueue(limit = 4) {
 
   const { data: due } = await db()
     .from("social_posts")
-    .select("id, platform, trial, perfil_id")
+    .select("id, platform, trial, perfil_id, canal")
     .eq("status", "agendado")
     .lte("scheduled_at", now)
     .order("scheduled_at", { ascending: true })
     .limit(limit);
+  const cortesConectado = (due ?? []).some((r) => r.platform === "youtube")
+    ? !!(await connectedChannel("cortes").catch(() => null))
+    : false;
   for (const row of due ?? []) {
     if (Date.now() - started > BUDGET_MS) break;
     {
-      const slot = await proximoHorario(row.platform as Platform, !!row.trial, row.perfil_id ?? null);
+      const slot = await proximoHorario(row.platform as Platform, !!row.trial, row.perfil_id ?? null, {
+        canal: row.canal ?? null,
+        cortesConectado,
+      });
       if (slot) {
         await db()
           .from("social_posts")

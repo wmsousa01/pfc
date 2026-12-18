@@ -6,6 +6,7 @@ import { DEFAULT_PLATE_PROMPT } from "@/lib/producao/prompt";
 import { QUADROS, QUADRO_IDS, quadroLogoPath } from "@/lib/producao/quadros";
 import { LOGO_PATH, getConfig, signedUrls } from "@/lib/producao/store";
 import { connectedChannel, isYouTubeOAuthConfigured } from "@/lib/producao/youtube-api";
+import { YT_POR_DIA } from "@/lib/social/ritmo";
 import { disconnectAction, savePromptAction, uploadLogoAction } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +17,9 @@ export default async function ProducaoConfigPage({
   searchParams: { ok?: string; erro?: string };
 }) {
   await requireAdmin();
-  const [channel, prompt, logo] = await Promise.all([
+  const [channel, cortes, prompt, logo] = await Promise.all([
     connectedChannel(),
+    connectedChannel("cortes"),
     getConfig("plate_prompt"),
     signedUrls([LOGO_PATH]).then((m) => m.get(LOGO_PATH) ?? null),
   ]);
@@ -60,12 +62,42 @@ export default async function ProducaoConfigPage({
             <div className="flex items-center justify-between gap-3 mt-4">
               <span className="text-emerald-400 text-sm font-semibold">✓ {channel.title}</span>
               <form action={disconnectAction}>
+                <input type="hidden" name="canal" value="principal" />
                 <button className="text-xs text-white/50 hover:text-red-400">Desconectar</button>
               </form>
             </div>
           ) : (
             <a href="/api/producao/oauth" className="btn-primary inline-block mt-4 px-4 py-2 rounded-lg text-sm font-bold">
               Conectar canal
+            </a>
+          )}
+        </section>
+
+        <section className={card}>
+          <h2 className="text-white font-bold">1b. Canal de cortes</h2>
+          <p className="text-white/40 text-sm mt-1">
+            Canal separado para os Shorts de alcance nacional (futebol, comportamento, humor). Com ele conectado, a IA
+            separa os cortes de cada live: o que é da região vai para o canal principal (até{" "}
+            {YT_POR_DIA.principalComCortes} por dia) e o resto para este (até {YT_POR_DIA.cortes} por dia). O mesmo
+            corte nunca sai nos dois: o YouTube trata vídeo repetido como conteúdo reutilizado.
+          </p>
+          <p className="text-white/40 text-sm mt-2">
+            Na tela do Google, escolha o canal de cortes (não o principal). A cota de upload é a mesma para os dois.
+          </p>
+          {!isYouTubeOAuthConfigured() ? null : cortes ? (
+            <div className="flex items-center justify-between gap-3 mt-4">
+              <span className="text-emerald-400 text-sm font-semibold">✓ {cortes.title}</span>
+              <form action={disconnectAction}>
+                <input type="hidden" name="canal" value="cortes" />
+                <button className="text-xs text-white/50 hover:text-red-400">Desconectar</button>
+              </form>
+            </div>
+          ) : (
+            <a
+              href="/api/producao/oauth?canal=cortes"
+              className="btn-primary inline-block mt-4 px-4 py-2 rounded-lg text-sm font-bold"
+            >
+              Conectar canal de cortes
             </a>
           )}
         </section>

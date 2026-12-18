@@ -25,6 +25,23 @@ export const RITMO: Record<Platform, { porDia: number; intervaloMin: number }> =
 };
 
 /**
+ * Shorts por dia em cada canal do YouTube (21/11/2026). Sem o canal de cortes,
+ * o principal segue com RITMO.youtube.porDia. Com ele, o principal fica com os
+ * shorts da região e o resto vai para o de cortes.
+ *
+ * A soma cabe na cota: cada upload custa 1.600 das 10.000 unidades/dia do
+ * projeto do Google, e a cota é uma só para os dois canais (5 × 1.600 = 8.000,
+ * sobram 2.000 para thumbs, playlists, lives e leituras).
+ */
+export const YT_POR_DIA = { principalComCortes: 2, cortes: 3 } as const;
+
+/** Teto de Shorts por dia do canal, conforme o canal de cortes esteja conectado. */
+export function ytPorDia(canal: "principal" | "cortes", cortesConectado: boolean): number {
+  if (canal === "cortes") return YT_POR_DIA.cortes;
+  return cortesConectado ? YT_POR_DIA.principalComCortes : RITMO.youtube.porDia;
+}
+
+/**
  * Reels de teste por 24h. A Meta não publica o número; com 12 por dia a conta
  * bateu "maximum number of trial reels" em 5 dias. Quando ela recusa mesmo
  * assim, a fila para os testes por 24 h (IG_TESTES_BLOQUEIO).

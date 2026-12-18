@@ -9,6 +9,7 @@ import { approveThumb, generateFor, syncChannel } from "@/lib/producao/pipeline"
 import { runPlaylists } from "@/lib/producao/playlists";
 import { QUADROS, isQuadroId, quadroLogoPath } from "@/lib/producao/quadros";
 import { LOGO_PATH, getVideo, logEvent, setConfig, updateVideo, upload, db } from "@/lib/producao/store";
+import { canalKeys, isCanal } from "@/lib/producao/youtube-api";
 
 const PATH = "/admin/producao";
 const refresh = () => revalidatePath(PATH, "layout");
@@ -181,8 +182,10 @@ export async function uploadLogoAction(_prev: ActionState, form: FormData): Prom
   }
 }
 
-export async function disconnectAction(): Promise<void> {
+export async function disconnectAction(form: FormData): Promise<void> {
   await requireAdmin();
-  await db().from("producao_config").delete().in("key", ["yt_refresh_token", "yt_channel"]);
+  const pedido = form.get("canal");
+  const keys = canalKeys(isCanal(pedido) ? pedido : "principal");
+  await db().from("producao_config").delete().in("key", [keys.token, keys.channel]);
   refresh();
 }

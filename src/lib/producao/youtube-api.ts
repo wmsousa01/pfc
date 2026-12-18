@@ -55,8 +55,28 @@ export async function tokenRequest(body: Record<string, string>) {
   return json as { access_token: string; refresh_token?: string; expires_in: number };
 }
 
+/**
+ * Canais conectados (21/11/2026). O "principal" (@papoforadacaixa) é o canal
+ * local: lives, episódios, agenda, números do site e shorts de assunto da
+ * região. O de "cortes" recebe só os Shorts de alcance nacional (auto-youtube.ts).
+ * Tudo que não recebe `canal` continua no principal.
+ */
+export type Canal = "principal" | "cortes";
+export const CANAIS: Canal[] = ["principal", "cortes"];
+
+export function isCanal(v: unknown): v is Canal {
+  return v === "principal" || v === "cortes";
+}
+
+/** O principal mantém as chaves de antes, para não desconectar nada. */
+export function canalKeys(canal: Canal): { token: string; channel: string } {
+  return canal === "principal"
+    ? { token: "yt_refresh_token", channel: "yt_channel" }
+    : { token: `yt_refresh_token_${canal}`, channel: `yt_channel_${canal}` };
+}
+
 /** Troca o code do callback e grava o refresh token + o canal conectado. */
-export async function connectChannel(code: string, redirectUri: string): Promise<string> {
+export async function connectChannel(code: string, redirectUri: string, canal: Canal = "principal"): Promise<string> {
   const t = await tokenRequest({ code, redirect_uri: redirectUri, grant_type: "authorization_code" });
   if (!t.refresh_token) throw new Error("O Google não devolveu refresh_token. Remova o acesso e conecte de novo.");
   const ch = await ytFetch<{ items?: { id: string; snippet: { title: string } }[] }>(
@@ -66,27 +86,36 @@ export async function connectChannel(code: string, redirectUri: string): Promise
   );
   const channel = ch.items?.[0];
   if (!channel) throw new Error("Essa conta Google não tem canal do YouTube.");
-  await setConfig("yt_refresh_token", t.refresh_token);
-  await setConfig("yt_channel", `${channel.id}|${channel.snippet.title}`);
+  // Escolher o mesmo canal nos dois blocos mandaria os cortes nacionais para o canal local.
+  for (const outro of CANAIS.filter((c) => c !== canal)) {
+    if ((await connectedChannel(outro))?.id === channel.id) {
+      throw new Error(`"${channel.snippet.title}" já está conectado como canal ${outro}. Escolha o outro canal na tela do Google.`);
+    }
+  }
+  const keys = canalKeys(canal);
+  await setConfig(keys.token, t.refresh_token);
+  await setConfig(keys.channel, `${channel.id}|${channel.snippet.title}`);
+  cached.delete(canal);
   return channel.snippet.title;
 }
 
 /** Canal conectado (id e nome), ou null. */
-export async function connectedChannel(): Promise<{ id: string; title: string } | null> {
-  const v = await getConfig("yt_channel");
+export async function connectedChannel(canal: Canal = "principal"): Promise<{ id: string; title: string } | null> {
+  const v = await getConfig(canalKeys(canal).channel);
   if (!v) return null;
   const [id, ...rest] = v.split("|");
   return { id, title: rest.join("|") };
 }
 
-let cached: { token: string; exp: number } | null = null;
+const cached = new Map<Canal, { token: string; exp: number }>();
 
-async function accessToken(): Promise<string> {
-  if (cached && cached.exp > Date.now() + 60_000) return cached.token;
-  const refresh = await getConfig("yt_refresh_token");
-  if (!refresh) throw new Error("Canal do YouTube não conectado (/admin/producao/config).");
+async function accessToken(canal: Canal = "principal"): Promise<string> {
+  const c = cached.get(canal);
+  if (c && c.exp > Date.now() + 60_000) return c.token;
+  const refresh = await getConfig(canalKeys(canal).token);
+  if (!refresh) throw new Error(`Canal do YouTube (${canal}) não conectado (/admin/producao/config).`);
   const t = await tokenRequest({ refresh_token: refresh, grant_type: "refresh_token" });
-  cached = { token: t.access_token, exp: Date.now() + t.expires_in * 1000 };
+  cached.set(canal, { token: t.access_token, exp: Date.now() + t.expires_in * 1000 });
   return t.access_token;
 }
 
@@ -193,13 +222,15 @@ export async function setThumbnail(videoId: string, jpeg: Buffer): Promise<void>
 /**
  * Sobe um vídeo novo, já público (Shorts do Contenta). Upload resumable em uma
  * requisição só: o corte cabe na memória da função. Custa 1.600 de cota —
- * com a cota padrão (10.000/dia) são ~6 uploads por dia no projeto.
+ * com a cota padrão (10.000/dia) são ~6 uploads por dia no projeto, somando
+ * os dois canais (a cota é do projeto do Google Cloud, não do canal).
  */
 export async function uploadVideo(
   video: Buffer,
-  meta: { title: string; description: string; tags?: string[] }
+  meta: { title: string; description: string; tags?: string[] },
+  canal: Canal = "principal"
 ): Promise<string> {
-  const token = await accessToken();
+  const token = await accessToken(canal);
   const init = await fetch(
     "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
     {
