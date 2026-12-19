@@ -6,14 +6,14 @@
 | **Onda** | onda-0 (base) → onda-3 (publicar e medir) |
 | **Time líder** | Marketing (seleção, título e thumb) com Pipeline (edição) e Dados (garimpo e medição) |
 | **Bloqueada por** | aumento de cota da API do YouTube (pedido em 19/12/2026) e verificação do PFC Cortes, as duas só para a onda 3 (ver 8.3) |
-| **Status** | em revisão (rascunho de 19/12/2026) |
+| **Status** | aprovada (19/12/2026, pelo dono) |
 
 Segue o modelo de `docs/specs/_MODELO.md` (PR #101) e reaproveita o que a PROD-130 (cortes magnéticos) já construiu:
 o garimpo, as legendas baixadas, o `editar.py`, o `publicar.mjs` e o `medir.mjs`.
 
 ## Decisões
 
-### Propostas do tech lead (esperam a aprovação do dono)
+### Do tech lead (aprovadas pelo dono em 19/12/2026)
 - **D-1. Piloto por script, como na PROD-130.** Os scripts ficam em `scripts/cortes/` e reaproveitam o que já existe.
   O Contenta só muda se o piloto ganhar.
 - **D-2. Formato:** 16:9, 1920x1080, **8 a 15 min**, um bloco contínuo da live sobre um assunto só. Acima de
@@ -27,9 +27,12 @@ o garimpo, as legendas baixadas, o `editar.py`, o `publicar.mjs` e o `medir.mjs`
 - **D-6. Mesmas exclusões da PROD-130:** só lives de 2026, sem política e sem saúde/doença grave. Nada que já
   esteja numa curadoria das coletâneas ou que já tenha saído como corte longo no principal.
 
-### Perguntas ao dono (ver 8.4)
-- **P-1.** O piloto vai para o PFC Cortes (recomendado) ou para o principal?
-- **P-2.** Se o Google negar a cota, vale trocar 1 magnético por dia por 1 longo durante o piloto?
+### Do dono (19/12/2026)
+- **D-7. Destino: PFC Cortes** (era a P-1).
+- **D-8. Sem cota nova, o piloto espera** (era a P-2). Nenhum corte magnético é trocado por longo; as ondas 1 e 2
+  podem andar antes, e a onda 3 só começa com a cota aprovada.
+
+### Espera o dono
 - **P-3.** Verificar o PFC Cortes por telefone (`owner-action`). Sem isso, a API não aceita capa personalizada.
 
 ---
@@ -327,7 +330,8 @@ Alternativa sem migração: o `publicar.mjs` sobe direto pela API, fora da fila.
 ## 7. Critérios de aceite
 
 **Onda 0 · Base**
-- [ ] Spec aprovada pelo dono, com P-1 e P-2 respondidas.
+- [x] Spec aprovada pelo dono, com P-1 e P-2 respondidas (19/12/2026: D-7 e D-8).
+- [ ] Cota nova da API do YouTube aprovada (pedido de 19/12/2026, 30.000/dia).
 - [ ] PFC Cortes verificado (aceita capa personalizada e vídeo acima de 15 min).
 - [ ] Linha de base dos cortes longos do principal registrada em `longos/linha-base.md`.
 
@@ -387,9 +391,9 @@ Alternativa sem migração: o `publicar.mjs` sobe direto pela API, fora da fila.
 | Convidado incomodado com thumb de corte nacional | "Pedir ok" em trecho sensível, também para a thumb; retirada em 48 h. |
 
 ### 8.4 Perguntas ao dono
-- **P-1. Canal de destino.** Recomendado: **PFC Cortes**, pelo público nacional e porque o canal precisa de vídeo
+- ~~**P-1. Canal de destino.**~~ Resolvida: PFC Cortes (D-7). Recomendado: **PFC Cortes**, pelo público nacional e porque o canal precisa de vídeo
   longo para um dia monetizar. A alternativa é o principal, onde cada hora assistida conta para renovar o YPP (hoje
   3.502 de 4.000 h). Mas o corte longo lá teve mediana de 5 a 10 views, então somaria pouco.
-- **P-2. Sem cota nova:** trocar 1 magnético por dia por 1 longo durante os 14 dias do piloto, ou esperar a cota?
+- ~~**P-2. Sem cota nova:**~~ Resolvida: esperar a cota (D-8). trocar 1 magnético por dia por 1 longo durante os 14 dias do piloto, ou esperar a cota?
 - **P-3. Verificação do PFC Cortes** (`owner-action`): Studio → Configurações → Canal → Qualificação de recursos →
   verificar por telefone.
