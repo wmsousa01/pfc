@@ -25,6 +25,8 @@
 
 - **D-6.** Garimpo **só nas lives de 2026** (era a P-2).
 - **D-7.** Temas proibidos iguais aos das coletâneas: **sem política e sem saúde/doença grave** (era a P-3).
+- **D-8.** Duração-alvo de **30 a 45 s** (era 30 a 60 s), pela linha de base da PROD-133: até 45 s tem mediana
+  de 14 views em 7 dias; acima de 75 s, 5 views e 17% visto.
 
 ### Espera o dono (ver 8.4)
 - **P-1.** Nome e conta de marca do canal de cortes. Só bloqueia a onda 3.
@@ -71,7 +73,7 @@ longo às vezes saem em m:ss ou comprimidos.
 |---|---|---|
 | Interesse nacional | 3 | Alguém de outro estado se importa sem saber quem é o convidado? |
 | Começo forte | 2 | Existe uma frase de impacto que funciona sozinha como gancho? |
-| Desfecho | 2 | A história fecha (revelação, número, virada) dentro de 60 s? |
+| Desfecho | 2 | A história fecha (revelação, número, virada) dentro de 45 s? |
 | Se entende sozinho | 2 | Dá para entender sem o resto da conversa? |
 | Emoção | 1 | Riso, choque, indignação, identificação? |
 
@@ -85,7 +87,7 @@ de virada, erro e fracasso ("deu tudo errado").
 - trecho cujo short no principal já passou de 1 mil views, porque o mesmo corte não vai aos dois canais. Trecho
   que no principal ficou com 10 views ou menos (lista dos 611 Shorts mortos) pode ser reeditado.
 
-**Duração.** De 30 a 60 s depois da edição. Acima de 60 s só se o desfecho exigir (máx. 90 s).
+**Duração.** De 30 a 45 s depois da edição (D-8). Acima de 45 s só se o desfecho exigir (máx. 60 s).
 
 **Saída da onda 1:** `garimpo.json` com ~30 trechos (contrato em 5.2) e uma lista para o dono aprovar: título,
 nota, gancho proposto e link do trecho no YouTube com `&t=`.
@@ -352,7 +354,7 @@ spec própria.
 - [ ] Página de aprovação aberta pelo dono, com ≥ 15 trechos aprovados.
 
 **Onda 2 · Edição**
-- [ ] 10 cortes renderizados em 9:16, 1080x1920, 30 a 90 s.
+- [ ] 10 cortes renderizados em 9:16, 1080x1920, 30 a 45 s (máx. 60 s quando o desfecho exigir).
 - [ ] Em todos: rosto e texto do gancho no primeiro quadro, cold open antes do contexto e loop no fim.
 - [ ] Nenhuma imagem de IA com pessoa, marca ou lugar real; nenhuma imagem com rosto em tema sensível.
 - [ ] A origem de cada imagem está registrada (`Imagem.origem`).
