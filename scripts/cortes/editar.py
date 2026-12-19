@@ -507,7 +507,7 @@ def sfx(pasta):
 
 
 def montar_ass(palavras_saida, plano, variante, t_flash, dur, janelas_img, caminho):
-    amarelo = "&H0000D4FF"  # #FFD400 em BGR
+    amarelo = "&H0015BDFE"  # #FEBD15 (amarelo da marca PFC Cortes) em BGR
     cab = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -674,7 +674,8 @@ if __name__ == "__main__":
     refazer = "--refazer-plano" in sys.argv
     piloto = json.load(open(os.path.join(DATA, "piloto.json"), encoding="utf-8"))
     falhas = []
-    for a in args or [str(i + 1) for i in range(len(piloto))]:
+    # sem argumentos: todos os do piloto, menos os descartados na edição (ficam no fim do arquivo como registro)
+    for a in args or [str(i + 1) for i, t in enumerate(piloto) if not str(t.get("status", "")).startswith("descartado")]:
         i = int(a)
         try:
             editar(i, piloto[i - 1], refazer)

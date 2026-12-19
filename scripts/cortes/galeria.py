@@ -37,12 +37,12 @@ body{{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0 auto;
 h1{{font-size:20px}}article{{display:grid;grid-template-columns:300px 1fr;gap:18px;background:#1c1c1c;border:2px solid #2a2a2a;border-radius:12px;padding:14px;margin:14px 0}}
 article.ok{{border-color:#2e9e5b}}article.fora{{border-color:#9e2e2e}}
 video{{width:300px;aspect-ratio:9/16;background:#000;border-radius:8px}}
-h2{{font-size:19px;margin:8px 0;color:#ffd400}}p,li{{font-size:14px;color:#ccc}}.desc{{color:#999}}
+h2{{font-size:19px;margin:8px 0;color:#febd15}}p,li{{font-size:14px;color:#ccc}}.desc{{color:#999}}
 .tag{{background:#2a2a2a;border-radius:6px;padding:2px 8px;font-size:12px}}.com-gancho{{background:#6b5a00}}.sem-gancho{{background:#333}}
 button{{font:inherit;padding:10px 14px;border-radius:8px;border:0;cursor:pointer}}.sim{{background:#2e9e5b;color:#fff}}.nao{{background:#444;color:#eee}}
 .acoes{{display:flex;gap:8px;margin:10px 0}}textarea{{width:100%;min-height:50px;background:#111;color:#eee;border:1px solid #333;border-radius:8px;padding:8px;font:inherit}}
 .barra{{position:fixed;bottom:0;left:0;right:0;background:#000d;padding:10px;display:flex;gap:12px;justify-content:center;align-items:center}}
-.barra button{{background:#ffd400;color:#111;font-weight:700}}
+.barra button{{background:#febd15;color:#111;font-weight:700}}
 @media (max-width:700px){{article{{grid-template-columns:1fr}}video{{width:100%}}}}
 </style></head><body>
 <h1>Piloto · {len(cards)} cortes para o canal de cortes</h1>
