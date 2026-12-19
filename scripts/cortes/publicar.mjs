@@ -16,7 +16,7 @@ import { createRequire } from "node:module";
 import { env, DATA_DIR, REPO, supa } from "./lib.mjs";
 
 const GRAVAR = process.argv.includes("--gravar");
-const HORARIOS = [10, 14, 18];
+const HORARIOS = [10, 13, 16, 19]; // D-12: 4 por dia (2 uploads ficam para o principal)
 const FOLGA_MS = 40 * 60_000;
 const DIA = 86_400_000;
 const BRT = -3 * 3_600_000;

@@ -26,10 +26,29 @@
 - **D-6.** Garimpo **só nas lives de 2026** (era a P-2).
 - **D-7.** Temas proibidos iguais aos das coletâneas: **sem política e sem saúde/doença grave** (era a P-3).
 - **D-8.** Duração-alvo de **30 a 45 s** (era 30 a 60 s), pela linha de base da PROD-133: até 45 s tem mediana
-  de 14 views em 7 dias; acima de 75 s, 5 views e 17% visto.
+  de 14 views em 7 dias; acima de 75 s, 5 views e 17% visto. Desde a D-9, vale para humor e frase solta.
+
+### Do dono, pelo estudo dos maiores canais de cortes (19/12/2026)
+Base: `Documents/cortes-magneticos/referencias-canais-cortes.md` (Cortes do Inteligência, Flow, Ticaracaticast,
+CarianiTV, Nael Cortes, Falatuh; 12 cortes assistidos). Valem **a partir da próxima leva**, depois da medição do
+piloto; os 10 cortes agendados de 19 a 22/12 não mudam.
+- **D-9. Duração por formato (ajusta a D-8).** Humor e frase solta: 30 a 45 s. **Causo com desfecho** (histórias
+  de vida, futebol, nostalgia): **60 a 120 s**, indo até o desfecho. O garimpo marca o `formato` de cada trecho e
+  o `medir.mjs` compara as duas faixas separadamente. Referência: os Shorts de história do Nael com 9 mi de views
+  têm 91 s e 178 s; a média de Shorts do canal nos últimos 30 dias é de 140 s.
+- **D-10. Manchete fixa, terceiro braço do teste (só causos).** Faixa no topo o vídeo inteiro, caixa alta amarela
+  #FEBD15 com contorno preto (formato do Nael e do Falatuh), e nesse braço **sem legenda da fala**. Os outros dois
+  braços continuam: texto de gancho só no início e sem gancho.
+- **D-11. Imagem de apoio literal nos causos.** Quando a fala cita algo concreto (objeto, lugar, situação), entra
+  a imagem disso por 2 a 5 s com transição rápida; alvo de 3 a 5 mudanças de plano a cada 10 s. Torna a chave do
+  Pexels (PROD-132) prioridade; sem ela, Pixabay. A D-4 continua valendo para IA de imagem.
+- **D-12. Volume: 4 cortes magnéticos por dia no PFC Cortes + 2 uploads no principal** (era a P-4). O pedido era
+  até 6 magnéticos, mas a cota só comporta 6 uploads por dia somando os dois canais (ver 5.5). O auto-youtube do
+  principal passa a no máximo 2 por dia nos dias em que saem cortes magnéticos.
 
 ### Espera o dono (ver 8.4)
-- **P-1.** Nome e conta de marca do canal de cortes. Só bloqueia a onda 3.
+- ~~**P-1.** Nome e conta de marca do canal de cortes.~~ Resolvida: PFC Cortes (@PFCCortes), conectado em 19/12
+  (PR #100).
 
 ---
 
@@ -87,7 +106,18 @@ de virada, erro e fracasso ("deu tudo errado").
 - trecho cujo short no principal já passou de 1 mil views, porque o mesmo corte não vai aos dois canais. Trecho
   que no principal ficou com 10 views ou menos (lista dos 611 Shorts mortos) pode ser reeditado.
 
-**Duração.** De 30 a 45 s depois da edição (D-8). Acima de 45 s só se o desfecho exigir (máx. 60 s).
+**Duração.** Depende do formato que o garimpo marca (D-9):
+- `humor` (piada, frase solta, opinião): 30 a 45 s depois da edição (D-8); acima de 45 s só se o desfecho exigir
+  (máx. 60 s);
+- `causo` (história com desfecho): 60 a 120 s, sempre até o desfecho.
+
+**Regras de edição que valem para todos** (do estudo de referências):
+- começar já na primeira frase da história, sem vinheta nem apresentação;
+- terminar com corte seco no ápice (frase de impacto ou pico da risada), sem pedido de inscrição nem tela final;
+- 1 a 3 cortes para a reação do apresentador nos picos; no humor, tela dividida;
+- tirar respiros e silêncios, salvo a pausa que faz parte do suspense;
+- sem efeitos sonoros de meme e sem emoji na tela;
+- palavrão censurado com @ na legenda (`m@t@r`), sem bipe no áudio.
 
 **Saída da onda 1:** `garimpo.json` com ~30 trechos (contrato em 5.2) e uma lista para o dono aprovar: título,
 nota, gancho proposto e link do trecho no YouTube com `&t=`.
@@ -304,7 +334,14 @@ Vale o caminho que já funciona para vídeo que não veio do Contenta (anúncio 
      `(platform, contenta_job_id, cut_file)` impedir a mesma publicação duas vezes;
    - `created_by` = e-mail do dono.
 
-Ritmo: os horários do canal de cortes (10h, 14h e 18h), no máximo 3 por dia, nunca em lote. **Nenhuma migração
+Ritmo: os horários do canal de cortes (10h, 14h e 18h), no máximo 3 por dia, nunca em lote. Com a D-12, 4 por dia
+(10h, 13h, 16h e 19h), com pelo menos 90 min de distância de qualquer outro post do canal.
+
+**Título e descrição no PFC Cortes:**
+- título: frase comum, sem caixa alta, que conta o conflito e esconde o desfecho, de preferência com pergunta
+  ("Dentista se deu bem atendendo mendigo?");
+- descrição: 1 linha do caso, `Episódio completo: <link do principal>` e 3 hashtags (`#podcast`, convidado, tema);
+- tags: nome do canal, convidado e tema. **Nenhuma migração
 nova no piloto.**
 
 ### 5.4 Medição e comparação
@@ -320,6 +357,8 @@ nova no piloto.**
   serve para isso.
 - **Teste por parte da edição:** nos 10 primeiros, metade com o texto do gancho e metade sem, para saber se o
   texto paga o esforço. O resto da edição é igual nas duas metades.
+- **Próxima leva (D-9 e D-10):** resultados separados por formato (`humor` e `causo`). Nos causos, três braços:
+  `gancho` (texto só no início), `sem-gancho` e `manchete` (faixa fixa, sem legenda).
 
 ### 5.5 Custo
 
@@ -330,6 +369,7 @@ nova no piloto.**
 | IA de imagem | ≤ 1 por corte, quando não houver alternativa |
 | Render | local (ffmpeg + PIL), sem custo de Modal |
 | Cota do YouTube | 1.600 por upload, a mesma cota de 10.000/dia dos dois canais. Com 3 do piloto + 3 do auto-youtube no canal de cortes + 2 no principal = 12.800, **passa da cota**. No piloto, os cortes magnéticos **substituem** os nacionais do auto-youtube nos dias em que saem. |
+| Cota com a D-12 | 10.000 ÷ 1.600 = **6 uploads por dia no total**, somando os dois canais (9.600; sobram 400 para leituras e capas). O auto-youtube do principal sobe até 4 por dia em dia de gravação (1–2 no recesso), então 6 magnéticos (9.600) só cabem em dia sem upload no principal. Decisão (D-12): **4 magnéticos + 2 do principal** = 9.600 por dia. Conferir no console do Google Cloud o custo atual de `videos.insert`. |
 
 ---
 
