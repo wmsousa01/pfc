@@ -30,10 +30,13 @@ export const RITMO: Record<Platform, { porDia: number; intervaloMin: number }> =
  * shorts da região e o resto vai para o de cortes.
  *
  * A soma cabe na cota: cada upload custa 1.600 das 10.000 unidades/dia do
- * projeto do Google, e a cota é uma só para os dois canais (5 × 1.600 = 8.000,
- * sobram 2.000 para thumbs, playlists, lives e leituras).
+ * projeto do Google, e a cota é uma só para os dois canais. Em 19/12/2026 o
+ * dono escolheu 2 no principal + 4 no de cortes (PROD-130, D-12): os cortes
+ * magnéticos saem às 10h, 13h, 16h e 19h e os nacionais do auto-youtube
+ * disputam as mesmas vagas. 6 × 1.600 = 9.600, sobram 400 para thumbs,
+ * playlists e leituras; subir disso só com aumento de cota do Google.
  */
-export const YT_POR_DIA = { principalComCortes: 2, cortes: 3 } as const;
+export const YT_POR_DIA = { principalComCortes: 2, cortes: 4 } as const;
 
 /** Teto de Shorts por dia do canal, conforme o canal de cortes esteja conectado. */
 export function ytPorDia(canal: "principal" | "cortes", cortesConectado: boolean): number {
