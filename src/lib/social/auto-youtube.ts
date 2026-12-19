@@ -56,7 +56,8 @@ const FOLGA_MS = 40 * 60_000;
  */
 export const CORTES_AUTO_PAUSA = "yt_cortes_auto_pausado";
 const CORTES_AUTO_DESDE = "yt_cortes_auto_desde";
-export const HORARIOS_CORTES = [10, 14, 18].slice(0, YT_POR_DIA.cortes);
+// Mesmas vagas dos cortes magnéticos (PROD-130): um nacional não cai perto de um magnético.
+export const HORARIOS_CORTES = [10, 13, 16, 19].slice(0, YT_POR_DIA.cortes);
 export const HORARIOS_PRINCIPAL_COM_CORTES = [12, 19].slice(0, YT_POR_DIA.principalComCortes);
 /** Cortes da região por live no principal. Live sem assunto local não manda nenhum. */
 export const AUTO_POR_LIVE_LOCAL = 3;
