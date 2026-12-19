@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { exigir } from "@/lib/auth";
 import type { ActionState } from "@/app/admin/producao/actions";
 import { clearConfig, db, setConfig } from "@/lib/producao/store";
-import { FB_AUTO_PAUSA, IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
+import { CORTES_AUTO_PAUSA, FB_AUTO_PAUSA, IG_AUTO_PAUSA, YT_AUTO_PAUSA } from "@/lib/social/auto-youtube";
 import { cancelarNumeros, gerarNumeros, programarNumeros, salvarLegenda } from "@/lib/social/numeros-semana";
 import { IG_TESTES_POR_DIA, JANELA_HORAS, contaBloqueadaChave, dentroDaJanela, isSegunda } from "@/lib/social/ritmo";
 
@@ -111,7 +111,14 @@ export async function youtubeAutoAction(_prev: ActionState, form: FormData): Pro
   await exigir("marketing.editar");
   try {
     const rede = str(form, "rede");
-    const chave = rede === "instagram" ? IG_AUTO_PAUSA : rede === "facebook" ? FB_AUTO_PAUSA : YT_AUTO_PAUSA;
+    const chave =
+      rede === "instagram"
+        ? IG_AUTO_PAUSA
+        : rede === "facebook"
+          ? FB_AUTO_PAUSA
+          : rede === "youtube-cortes"
+            ? CORTES_AUTO_PAUSA
+            : YT_AUTO_PAUSA;
     if (str(form, "pausar") === "1") await setConfig(chave, "1");
     else await clearConfig(chave);
     refresh();

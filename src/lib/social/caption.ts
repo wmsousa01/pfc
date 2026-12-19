@@ -43,6 +43,18 @@ export function defaultCaption(cut: CutText): string {
   return [cut.title, cut.description, tagsFor(cut.file ?? cut.title ?? "")].filter(Boolean).join("\n\n");
 }
 
+/** Hashtags do canal de cortes: sem cidade, o público dele é nacional. */
+const TAG_POOL_NACIONAL = ["#podcast", "#podcastbrasil", "#cortesdepodcast", "#entrevista", "#shorts", "#cortes"];
+
+/** Legenda do canal de cortes do YouTube: a padrão, com hashtags nacionais. */
+export function nacionalCaption(cut: CutText): string {
+  const h = hash(cut.file ?? cut.title ?? "");
+  const a = h % TAG_POOL_NACIONAL.length;
+  const b = (a + 1 + ((h >>> 8) % (TAG_POOL_NACIONAL.length - 1))) % TAG_POOL_NACIONAL.length;
+  const tags = [BASE_TAG, TAG_POOL_NACIONAL[a], TAG_POOL_NACIONAL[b]].join(" ");
+  return [cut.title, cut.description, tags].filter(Boolean).join("\n\n");
+}
+
 /** Legenda do Instagram: a padrão com pergunta e pedido de envio antes das hashtags. */
 export function instagramCaption(cut: CutText): string {
   const seed = cut.file ?? cut.title ?? "";
