@@ -82,6 +82,9 @@ export default function Footer() {
             <a href="/privacidade" className="text-white/20 hover:text-white/50 text-xs transition-colors">
               Privacidade
             </a>
+            <a href="/termos" className="text-white/20 hover:text-white/50 text-xs transition-colors">
+              Termos
+            </a>
             <a href="/revendedor" className="text-white/20 hover:text-white/50 text-xs transition-colors">
               Revendedor
             </a>
