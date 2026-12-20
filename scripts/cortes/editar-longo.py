@@ -38,7 +38,11 @@ AMARELO_ASS = "&H0015BDFE"  # #FEBD15 em BGR
 # placa "Sua marca no episódio certo" com QR (canto superior esquerdo) e logo do quadro (canto superior direito)
 # A placa fica sobre a luminária numa das câmeras: em vez de interpolar (delogo), o canto é trocado pelo mesmo
 # canto de um quadro sem placa da mesma câmera ("fundo limpo", ver fonte_limpa). O logo fica sobre fundo escuro.
-PLACA = (8, 20, 206, 342)  # x, y, w, h (8 px além da moldura da placa, para a borda suave cair fora dela)
+# O tamanho da placa muda de live para live (a mesma arte em outra escala): ela é medida pelo QR (ver medir_placa).
+PLACA = (8, 20, 206, 342)  # x, y, w, h quando o QR não é achado (8 px além da moldura, para a borda suave cair fora)
+# moldura da placa em relação ao QR, em larguras do QR: esquerda, direita, cima, baixo (medido em 2 lives)
+PLACA_QR = (0.477, 0.48, 1.733, 0.743)
+FOLGA = 16  # a borda suave da colagem (6 px + desfoque de 4) tem de cair toda fora da moldura, senão a moldura vaza
 DELOGO = "delogo=x=1758:y=32:w=134:h=134"
 AJUSTES = os.path.join(DATA, "longos", "ajustes.json")
 
@@ -54,6 +58,9 @@ A transcrição abaixo tem cada trecho com o segundo em que é dito (relógio da
 - teaser: de 1 a 3 frases LITERAIS do ápice do bloco (6 a 20 palavras cada), 8 a 15 s no total, que parem ANTES da resposta e criem curiosidade. Em ordem de impacto, não de tempo.
 - frase_thumb: até 8 palavras, CAIXA ALTA, em primeira pessoa, que o bloco paga. Sugestão do garimpo: {FRASE}
 - destaque: de 2 a 4 palavras da frase_thumb que vão na caixa amarela.
+- frase_tica: a história em uma frase completa, em terceira pessoa, de 14 a 24 palavras, que conta o fato mais forte do bloco sem entregar o desfecho e termina com "...". Ex.: "Ela levou um tiro no rosto aos 18 anos, e a bala ficou um ano alojada até sair sozinha..."
+- destaques_tica: de 2 a 3 expressões LITERAIS da frase_tica (2 a 4 palavras cada), as que carregam o choque.
+- momento_contexto: frase LITERAL (6 a 10 palavras) do convidado no momento mais forte do relato, para a imagem da thumb.
 - titulo: até 70 caracteres, em português natural e frase completa (sem abreviar palavra para caber), caixa alta nas palavras-chave (o resto em minúsculas), promessa de revelação que o bloco paga, terminando com " - " + descritor do convidado em CAIXA ALTA (profissão ou situação, nunca o nome). Sem dois-pontos, sem palavrão. Sugestão: {TITULO}
 - descritor: quem é o convidado, em uma linha, sem o nome.
 - linha_descricao: 1 frase sobre o convidado e o assunto, para a descrição do vídeo.
@@ -64,42 +71,87 @@ A transcrição abaixo tem cada trecho com o segundo em que é dito (relógio da
 - faixa: o assunto em até 5 palavras, para a faixa inferior.
 - hashtags: 3 hashtags sem espaço (a primeira #podcast).
 - tags: de 5 a 10 tags (assunto, descritor do convidado, "cortes podcast", "melhores momentos").
+Só use fatos ditos na transcrição: profissão, lugar, torcida, números e desfechos que o convidado não disse não entram no titulo, na frase_tica, no descritor nem nas tags (na dúvida, use a descrição do garimpo).
 Se o bloco não fecha o assunto, devolva {"descartar": "motivo"}.
 
 Assunto aprovado: {RESUMO}
 """
 
 
+def medir_placa(cap, dur):
+    """((x, y, w, h) da placa nesta live, com FOLGA px além da moldura; QR (x, y, w, h); imagem do QR) ou (PLACA, None, None):
+    acha o QR na mediana dos quadros com placa."""
+    quadros = []
+    for t in np.linspace(5, dur - 5, 120):
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+        ok, fr = cap.read()
+        if ok and fr[185:285, 60:160].mean() > 90:
+            quadros.append(cv2.cvtColor(fr[:600, :600], cv2.COLOR_BGR2GRAY))
+    if len(quadros) < 5:
+        return PLACA, None, None
+    med = np.median(np.stack(quadros), 0).astype(np.uint8)
+    ok, pts = cv2.QRCodeDetector().detect(cv2.resize(med, None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST))
+    if not ok:
+        return PLACA, None, None
+    pts = pts.reshape(-1, 2) / 3
+    qx0, qy0 = pts.min(0)
+    qx1, qy1 = pts.max(0)
+    lado = ((qx1 - qx0) + (qy1 - qy0)) / 2
+    e, d, c, b = PLACA_QR
+    x0, y0 = max(0, int(qx0 - e * lado) - FOLGA), max(0, int(qy0 - c * lado) - FOLGA)
+    x1, y1 = int(qx1 + d * lado) + FOLGA, int(qy1 + b * lado) + FOLGA
+    q = (int(qx0), int(qy0), int(qx1 - qx0), int(qy1 - qy0))
+    return (x0, y0, x1 - x0, y1 - y0), q, med[q[1]:q[1] + q[3], q[0]:q[0] + q[2]].copy()
+
+
 def fonte_limpa(video, ini, fim, pasta):
-    """Trecho [ini, fim] da live com o canto da placa trocado pelo fundo limpo da mesma câmera. Devolve o arquivo."""
+    """Trecho [ini, fim] da live com o canto da placa trocado pelo fundo limpo da mesma câmera.
+    Devolve (arquivo, segundo da live em que ele começa); a live sem placa volta como está, com 0."""
     destino = os.path.join(pasta, f"fonte-{ini:.0f}-{fim:.0f}.mp4")
     if os.path.exists(destino):
-        return destino
-    x, y, w, h = PLACA
+        return destino, ini
+    cap = cv2.VideoCapture(video)
+    dur = cap.get(cv2.CAP_PROP_FRAME_COUNT) / cap.get(cv2.CAP_PROP_FPS)
+    (x, y, w, h), qr, qr_img = medir_placa(cap, dur)
     # a câmera é reconhecida pela faixa de 40 px em volta do canto (é ela que precisa casar com o fundo limpo)
     anel = np.zeros((y + h + 40, x + w + 40), bool)
     anel[:, :] = True
     anel[y:y + h, x:x + w] = False
 
     def tem_placa(fr):
-        return fr[185:285, 60:160].mean() > 90  # o QR é branco
+        if qr is None:
+            return fr[185:285, 60:160].mean() > 90  # o QR é branco
+        # correlação com o QR: pega também a placa entrando ou saindo (meio transparente), que não serve de fundo
+        qx, qy, qw, qh = qr
+        g = cv2.cvtColor(fr[qy:qy + qh, qx:qx + qw], cv2.COLOR_BGR2GRAY)
+        return cv2.matchTemplate(g, qr_img, cv2.TM_CCOEFF_NORMED)[0, 0] > 0.3
 
     def assinatura(fr):
         return fr[:y + h + 40, :x + w + 40][anel][::7].astype(np.float32)
 
-    cap = cv2.VideoCapture(video)
-    dur = cap.get(cv2.CAP_PROP_FRAME_COUNT) / cap.get(cv2.CAP_PROP_FPS)
-    placas = []
+    placas, com = [], 0
     for t in np.arange(5, dur, 8):
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
         ok, fr = cap.read()
         if not ok:
             break
-        if not tem_placa(fr):
+        if tem_placa(fr):
+            com += 1
+        else:
             sig = assinatura(fr)
-            if all(np.abs(sig - p_["sig"]).mean() > 4 for p_ in placas):
-                placas.append({"sig": sig, "canto": fr[y:y + h, x:x + w].copy(), "t": float(t)})
-    print(f"   fundo limpo: {len(placas)} câmeras/planos sem placa")
+            perto = min(placas, key=lambda p_: np.abs(sig - p_["sig"]).mean(), default=None)
+            if perto is None or np.abs(sig - perto["sig"]).mean() > 4:
+                placas.append({"sig": sig, "cantos": [fr[y:y + h, x:x + w].copy()], "t": float(t)})
+            elif len(perto["cantos"]) < 7:
+                perto["cantos"].append(fr[y:y + h, x:x + w].copy())
+    # mediana dos cantos de cada câmera: some com a placa meio transparente de uma entrada/saída e com quem passou
+    for p_ in placas:
+        p_["canto"] = np.median(np.stack(p_.pop("cantos")), 0).astype(np.float32)
+    if com < 0.05 * (dur - 5) / 8:  # live sem a placa do QR: nada a limpar
+        cap.release()
+        print("   live sem placa: fonte original")
+        return video, 0.0
+    print(f"   fundo limpo: placa em x={x}..{x + w}, y={y}..{y + h}; {len(placas)} câmeras/planos sem placa")
     mask = np.zeros((h, w), np.float32)
     mask[6:-6, 6:-6] = 1
     mask = cv2.GaussianBlur(mask, (0, 0), 4)[..., None]
@@ -136,7 +188,7 @@ def fonte_limpa(video, ini, fim, pasta):
     cap.release()
     if sem_par:
         print(f"   {sem_par} quadros sem câmera parecida: preenchidos por inpaint")
-    return destino
+    return destino, ini
 
 
 def linhas_com_tempo(palavras, passo=4.0):
@@ -332,7 +384,7 @@ def editar(n, bloco, refazer=False):
 
     ini_f = min(p["src0"] for p in pedacos) - 1
     fim_f = max(p["src1"] for p in pedacos) + 1
-    limpo = fonte_limpa(video, ini_f, fim_f, pasta)
+    limpo, desloc = fonte_limpa(video, ini_f, fim_f, pasta)
 
     clipes = []
     for p in pedacos:
@@ -356,7 +408,7 @@ def editar(n, bloco, refazer=False):
                 r, fw, fh = rosto_em(video, c["src0"], c["src1"])
                 if r:
                     zoom = (r[0], r[1], r[2], fw, fh, 1.22)
-            render_pedaco(limpo, c["src0"] - ini_f, c["src1"] - ini_f, arq, zoom,
+            render_pedaco(limpo, c["src0"] - desloc, c["src1"] - desloc, arq, zoom,
                           c["img"]["arquivo"] if c["img"] else None, c["img_t"])
             f.write(f"file '{arq.replace(os.sep, '/')}'\n")
             if i % 40 == 0:
@@ -423,6 +475,8 @@ def editar(n, bloco, refazer=False):
     ])
     open(os.path.join(LONGOS, "render", f"{nome}.descricao.txt"), "w", encoding="utf-8").write(
         f"{plano['titulo']}\n\n{descricao}\n\nTags: {', '.join(plano.get('tags', []))}\n")
+    idx = achar(palavras, plano.get("momento_contexto") or "")
+    contexto_s = round(palavras[idx[0]]["t0"] + 0.4, 1) if idx else None
     final = {
         "blocoId": bloco["id"], "titulo": plano["titulo"], "descricao": descricao, "tags": plano.get("tags", []),
         "teaser": plano.get("teaser", []), "teaserS": round(t_flash, 1), "duracaoS": round(dur, 1),
@@ -430,7 +484,9 @@ def editar(n, bloco, refazer=False):
         "capitulos": [{"inicioS": round(t, 1), "titulo": tt} for t, tt in caps],
         "enfases": [round(a, 1) for a, _ in enf],
         "imagens": [{k: j[k] for k in ("out0", "out1", "origem", "citacao")} for j in imgs],
-        "thumb": {"frase": plano.get("frase_thumb"), "destaque": plano.get("destaque", [])},
+        "thumb": {"frase": plano.get("frase_thumb"), "destaque": plano.get("destaque", []),
+                  "fraseTica": plano.get("frase_tica"), "destaquesTica": plano.get("destaques_tica", []),
+                  "contextoS": contexto_s},
         "descritor": plano.get("descritor"), "palavroes": len(bips),
     }
     json.dump(final, open(os.path.join(LONGOS, "render", f"{nome}.plano.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)

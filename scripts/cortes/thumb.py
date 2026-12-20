@@ -308,18 +308,37 @@ def compor_tica(contexto, pessoa, texto, destaques, destino):
     return os.path.getsize(destino)
 
 
+def quadro_limpo(nome, video, t):
+    """Quadro da live em t, tirado da fonte limpa do editor (placa trocada pelo fundo da mesma câmera) quando ela
+    cobre t; senão, da live como está (o editor só não deixa a fonte limpa quando a live não tem placa)."""
+    import glob
+    import re
+    for arq in glob.glob(os.path.join(LONGOS, "trabalho", nome, "fonte-*.mp4")):
+        m = re.search(r"fonte-(\d+)-(\d+)\.mp4$", arq)
+        if m and int(m[1]) + 0.5 <= t <= int(m[2]) - 0.5:
+            return quadro(arq, t - int(m[1]), DELOGO.split(",")[1])
+    return quadro(video, t, DELOGO.split(",")[1])
+
+
 def thumb_tica(n, bloco, cfg):
     nome = f"{n:02d}-{bloco['id']}"
     video = os.path.join(DATA, "piloto", "fontes", f"{bloco['youtubeId']}.mp4")
+    # o que não veio do ajustes.json sai do plano do editor (frase_tica, destaques e momento do relato)
+    pl = json.load(open(os.path.join(LONGOS, "render", f"{nome}.plano.json"), encoding="utf-8")).get("thumb", {})
+    cfg = {"texto": pl.get("fraseTica"), "destaques": pl.get("destaquesTica", []), "contextoS": pl.get("contextoS"),
+           **cfg}
     pasta = os.path.join(LONGOS, "render", f"{nome}.thumb")
     z = np.load(os.path.join(pasta, "amostras.npz"), allow_pickle=True)
     grupos = agrupar(list(z["amostras"]))
     papel = cfg.get("pessoa", "apresentador")
     itens = melhores(grupos[0 if papel == "convidado" else 1]["itens"])
     it = itens[cfg.get("candidato", 1) - 1]
-    pessoa = recorte_pessoa(quadro(video, it["t"]), it["box"], 500)
+    pessoa = recorte_pessoa(quadro_limpo(nome, video, it["t"]), it["box"], 500)
     # contexto: o quadro do momento, enquadrado no rosto de quem fala (proporção da moldura)
-    fr = quadro(video, cfg["contextoS"])
+    if cfg.get("contextoS") is None:  # sem momento: o melhor quadro de quem não está recortado
+        outro = melhores(grupos[1 if papel == "convidado" else 0]["itens"])
+        cfg["contextoS"] = outro[0]["t"]
+    fr = quadro_limpo(nome, video, cfg["contextoS"])
     fh, fw = fr.shape[:2]
     det = detector()
     det.setInputSize((fw, fh))
