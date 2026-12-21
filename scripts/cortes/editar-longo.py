@@ -43,7 +43,8 @@ PLACA = (8, 20, 206, 342)  # x, y, w, h quando o QR não é achado (8 px além d
 # moldura da placa em relação ao QR, em larguras do QR: esquerda, direita, cima, baixo (medido em 2 lives)
 PLACA_QR = (0.477, 0.48, 1.733, 0.743)
 FOLGA = 16  # a borda suave da colagem (6 px + desfoque de 4) tem de cair toda fora da moldura, senão a moldura vaza
-DELOGO = "delogo=x=1758:y=32:w=134:h=134"
+LOGO_X, LOGO_Y, LOGO_W, LOGO_H = 1758, 32, 134, 134  # logo do quadro (canto superior direito)
+DELOGO = f"delogo=x={LOGO_X}:y={LOGO_Y}:w={LOGO_W}:h={LOGO_H}"
 AJUSTES = os.path.join(DATA, "longos", "ajustes.json")
 
 
@@ -178,16 +179,22 @@ def fonte_limpa(video, ini, fim, pasta):
             if ultimo is not None:
                 fr[y:y + h, x:x + w] = (ultimo["canto"] * mask + reg * (1 - mask)).astype(np.uint8)
             else:
+                # sem fundo limpo (ex.: TV do estúdio que troca de slide atrás da placa): o inpaint desenhava
+                # losangos espelhados; um zoom de ~1,13x ancorado no canto superior direito tira a placa do quadro.
+                # O logo do quadro é apagado antes, porque o zoom o tiraria da área do delogo.
                 sem_par += 1
                 m = np.zeros(fr.shape[:2], np.uint8)
-                m[y:y + h, x:x + w] = 255
+                m[LOGO_Y:LOGO_Y + LOGO_H, LOGO_X:LOGO_X + LOGO_W] = 255
                 fr = cv2.inpaint(fr, m, 5, cv2.INPAINT_TELEA)
+                x0 = x + w
+                cw = fw - x0
+                fr = cv2.resize(fr[0:round(cw * fh / fw), x0:fw], (fw, fh), interpolation=cv2.INTER_LANCZOS4)
         enc.stdin.write(fr.tobytes())
     enc.stdin.close()
     enc.wait()
     cap.release()
     if sem_par:
-        print(f"   {sem_par} quadros sem câmera parecida: preenchidos por inpaint")
+        print(f"   {sem_par} quadros sem câmera parecida: zoom de {fw / (fw - x - w):.2f}x sem o canto da placa")
     return destino, ini
 
 
