@@ -4,7 +4,7 @@
  *
  *   node scripts/cortes/linha-base-longos.mjs
  *
- * Cortes de 2 a 15 min do canal principal em 2026 (vídeo enviado, não live), 7 primeiros dias de cada um:
+ * Cortes de 2 a 15 min do canal principal em 2026 (vídeo enviado, não live, sem Shorts), 7 primeiros dias de cada um:
  * views, minutos assistidos, percentual visto, inscritos e origem do tráfego. Mais os minutos acumulados até hoje.
  * Saída em DATA_DIR/longos: linha-base.json e linha-base.md.
  */
@@ -57,10 +57,30 @@ for (let i = 0; i < lista.length; i += 50) {
     if (!m) continue; // sem duração (P0D, processando)
     const s = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
     if (s < MIN_S || s > MAX_S) continue;
-    cortes.push({ videoId: v.id, titulo: v.snippet.title, publicadoEm: v.snippet.publishedAt, duracaoS: s });
+    cortes.push({ videoId: v.id, titulo: v.snippet.title, publicadoEm: v.snippet.publishedAt, duracaoS: s, descricao: v.snippet.description || "" });
   }
 }
-console.log(`${cortes.length} cortes de ${MIN_S / 60} a ${MAX_S / 60} min, públicos`);
+console.log(`${cortes.length} vídeos de ${MIN_S / 60} a ${MAX_S / 60} min, públicos`);
+
+// 2b) tira os Shorts: o YouTube aceita Short de até 3 min, então a duração sozinha não separa.
+// Critério 1 (sem cota): /shorts/<id> responde 200 para Short e 303 para /watch nos demais.
+// Critério 2, se a URL falhar: #shorts no título ou na descrição.
+const temTagShorts = (c) => /#shorts\b/i.test(`${c.titulo}\n${c.descricao}`);
+async function eShort(c) {
+  try {
+    const r = await fetch(`https://www.youtube.com/shorts/${c.videoId}`, { method: "HEAD", redirect: "manual" });
+    if (r.status === 200) return "url";
+    if (r.status >= 300 && r.status < 400) return null;
+  } catch {}
+  return temTagShorts(c) ? "tag" : null;
+}
+const excluidos = { url: 0, tag: 0 };
+const marcados = await pool(cortes, 8, async (c) => ({ c, por: await eShort(c) }));
+for (const { por } of marcados) if (por) excluidos[por]++;
+const nShorts = excluidos.url + excluidos.tag;
+cortes.splice(0, cortes.length, ...marcados.filter((x) => !x.por).map((x) => x.c));
+for (const c of cortes) delete c.descricao;
+console.log(`${nShorts} Shorts excluídos (${excluidos.url} pela URL /shorts, ${excluidos.tag} pelo #shorts); ${cortes.length} cortes`);
 
 // 3) Analytics dos 7 primeiros dias + origem do tráfego + minutos até hoje
 const fechado = addDays(new Date(), -ATRASO_ANALYTICS);
@@ -131,9 +151,10 @@ const top = [...ok].sort((a, b) => b.minutosAteHoje - a.minutosAteHoje).slice(0,
 const totMin = ok.reduce((a, l) => a + (l.minutosAteHoje || 0), 0);
 const md = `# Linha de base dos cortes longos do principal (PROD-143, gerado em ${isoDate(new Date())})
 
-Vídeos enviados (não live) de ${MIN_S / 60} a ${MAX_S / 60} min, públicos, publicados desde ${DESDE}. Métricas dos **${DIAS} primeiros
+Vídeos enviados (não live, sem Shorts) de ${MIN_S / 60} a ${MAX_S / 60} min, públicos, publicados desde ${DESDE}. Métricas dos **${DIAS} primeiros
 dias** de cada um, medianas. "Sugeridos + navegação" = parte do total de views do grupo que o YouTube distribuiu sozinho
 (sugeridos, início, inscrições, canal, playlist); o resto é busca, Shorts e externo/direto.
+${nShorts} Shorts excluídos (critério: /shorts/<id> responde 200 em ${excluidos.url}; #shorts no título ou descrição em ${excluidos.tag}, quando a URL falhou).
 ${cortes.length} cortes; ${ok.length} com os ${DIAS} dias fechados. Somam **${fmt(totMin / 60)} h** assistidas até ${hoje}.
 
 | Grupo | n | Views 7d | Minutos 7d | % visto | Sugeridos + navegação | Minutos até hoje |
